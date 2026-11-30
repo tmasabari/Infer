@@ -15,6 +15,7 @@ The first delivery is a generic inference foundation. Qwen3.8-Flash-Next is the 
 - [Reference architecture](docs/REFERENCE_ARCHITECTURE.md) — subsystem boundaries, model adapters, tiered memory and execution flow.
 - [Phase 1 MVP design](docs/PHASE_1_MVP_DESIGN.md) — implementation-level design, contracts, native boundary, execution flow, testing, work packages and exit criteria.
 - [Phase 1 component designs](docs/PHASE_1_COMPONENT_DESIGNS.md) — detailed designs for every Phase 1 component, with comic-style walkthroughs, activity diagrams, flowcharts, lifecycle rules and verification criteria.
+- [CPUInfer research and design](docs/cpu-infer/README.md) — separate CPU execution research track for AMD Ryzen, including architecture, backend evaluation, kernels, benchmarking and implementation roadmap.
 
 ## Core architectural direction
 
@@ -24,6 +25,10 @@ The first delivery is a generic inference foundation. Qwen3.8-Flash-Next is the 
 - VRAM, pinned host RAM, pageable host RAM and mmap/file backing are explicit memory tiers.
 - Attention KV, recurrent state, experts, PLE and workspaces have different lifecycle and residency policies.
 - The first release is a modular monolith: one process, one host, one GPU and one loaded model.
+
+## CPUInfer track
+
+CPUInfer is a research/design track on the `CPUInfer` branch. It evaluates a minimal native CPU executor and optional AMD math backends for Ryzen-class systems. It complements the GPU-first baseline; it does not change the initial product target or claim that CPU inference is implemented.
 
 ## Current status
 
