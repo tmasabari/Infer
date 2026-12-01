@@ -77,6 +77,7 @@ The [model module](../../src/model/mod.rs) selects the model adapter from valida
 | [Architecture](ARCHITECTURE.md) | Ownership, dispatch, and execution design |
 | [MVP design context](MVP_DESIGN_CONTEXT.md) | Module boundaries, lifecycle, and implementation gates |
 | [Language and framework context](LANGUAGE_AND_FRAMEWORK_CONTEXT.md) | Rust-only migration, native provider boundaries, and performance gates |
+| [Rust implementation walkthrough](RUST_IMPLEMENTATION_WALKTHROUGH.md) | Port sequence, commands executed, and build and test instructions |
 | [Backend research](../research/BACKEND_RESEARCH.md) | Upstream engines and optional AMD libraries |
 | [Kernel design](KERNEL_DESIGN.md) | SIMD, quantization, attention, memory, and threading |
 | [Benchmark plan](BENCHMARK_PLAN.md) | Controlled Ryzen workloads and evidence |
