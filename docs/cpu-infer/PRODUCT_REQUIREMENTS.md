@@ -52,7 +52,7 @@ CPU identifiers are independent of GPU `PR-*` identifiers.
 | ---------------- | ------------------------------------------------------------------------------- |
 | CPU              | AMD Ryzen 7 9700X, Zen 5, 8 cores / 16 threads                                  |
 | Memory           | 64 GB DDR5 dual-channel                                                         |
-| OS and toolchain | Native Ubuntu Linux; Clang/LLVM and Ninja, with GCC cross-checks where useful   |
+| OS and toolchain | Native Ubuntu Linux, pinned stable Rust, Cargo, and a system linker   |
 | Input            | One validated GGUF artifact and its tokenizer assets                            |
 | Deployment       | One local process, one loaded model, one active sequence                        |
 | ISA              | Runtime-detected features, with scalar fallback; no ISA assumed from model name |

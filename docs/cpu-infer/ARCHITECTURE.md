@@ -25,7 +25,7 @@ Initial validation host:
 | CPU          | AMD Ryzen 7 9700X, Zen 5, 8 cores / 16 threads          |
 | Memory       | 64 GB DDR5 dual-channel                                 |
 | OS           | Native Ubuntu Linux                                     |
-| Compiler     | Clang/LLVM with Ninja; GCC may be used for cross-checks |
+| Toolchain    | Pinned stable Rust, Cargo, and a Linux system linker |
 | ISA          | Runtime-detected AVX2 and available AVX-512 extensions  |
 | First model  | Qwen3-0.6B or Qwen3.5-0.8B                              |
 | Input format | GGUF initially                                          |
@@ -126,40 +126,9 @@ Optional backends:
 
 A backend is selected only when it supports the exact tensor format, strides, alignment and operation semantics. Unsupported combinations fall back explicitly; no implicit lossy conversion.
 
-## 6. Proposed minimal interfaces
+## 6. Rust interfaces
 
-Illustrative interfaces, not frozen ABI:
-
-```cpp
-enum class Isa { Scalar, AVX2, AVX512 };
-enum class Workload { Prefill, Decode };
-
-struct MatmulShape {
-    int64_t m, n, k;
-    int64_t batch;
-};
-
-struct MatmulSpec {
-    MatmulShape shape;
-    DataType input_type;
-    DataType weight_type;
-    DataType output_type;
-    QuantType quant_type;
-    Workload workload;
-};
-
-struct KernelSelection {
-    KernelId id;
-    BackendId backend;
-    const char* reason;
-};
-
-bool supports(const MatmulSpec&, CpuFeatures);
-void matmul(const MatmulSpec&, TensorView input,
-            PackedWeightView weights, MutableTensorView output);
-```
-
-Do not introduce a large class hierarchy unless multiple real implementations require it. A C-style function table or small static dispatch table may be simpler and faster.
+The [model module](../../src/model/mod.rs) defines `ModelAdapter`, `Session`, and `TextTokenizer` boundaries. The [kernel module](../../src/kernels.rs) prepares a function table after checking ISA capabilities. Sessions borrow model weights and write to owned scratch and output buffers. Extend the selection criteria when multiple providers can execute the same operation with different tensor formats or shapes.
 
 ## 7. Decode and prefill are different products
 

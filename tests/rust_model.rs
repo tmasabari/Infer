@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use cpuinfer::{Isa, SessionOptions, greedy, open_model};
+use cpuinfer::{Isa, LoadedModel, SessionOptions, TextTokenizer, greedy, open_model};
 use serde_json::Value;
 
 const PROMPT: &str = "The capital of France is";
@@ -141,100 +141,104 @@ fn malformed(model: &Path, binary: &Path, scratch: &Scratch) {
     }
 }
 
-fn parity(binary: &Path, oracle: &Path, model: &Path, scratch: &Scratch) {
-    let features = json_stdout(command(binary).arg("features"));
-    for prompt in [
-        PROMPT,
-        "தமிழ் மற்றும் English 123",
-        "Once upon a time",
-        "it's\t  42\nதமிழ் 😊",
-        "   \r\n",
-    ] {
-        let tokens =
-            |bin| json_stdout(with_model(bin, "tokenize", model).args(["--prompt", prompt]));
-        assert_eq!(tokens(binary), tokens(oracle), "{prompt:?}");
+fn verify_tokenization(tokenizer: &dyn TextTokenizer) {
+    let fixtures: &[(&str, &[u32])] = &[
+        (PROMPT, &[785, 6722, 315, 9625, 374]),
+        (
+            "தமிழ் மற்றும் English 123",
+            &[
+                146111, 146150, 99012, 112, 46354, 70597, 106, 147498, 63400, 109, 83198, 146150,
+                46354, 6364, 220, 16, 17, 18,
+            ],
+        ),
+        ("Once upon a time", &[12522, 5193, 264, 882]),
+        (
+            "it's\t  42\nதமிழ் 😊",
+            &[
+                275, 594, 3677, 220, 19, 17, 198, 146111, 146150, 99012, 112, 46354, 26525, 232,
+            ],
+        ),
+        ("   \r\n", &[20338]),
+    ];
+    for (prompt, expected) in fixtures {
+        assert_eq!(
+            tokenizer.encode(prompt, 64).unwrap(),
+            *expected,
+            "{prompt:?}"
+        );
     }
-    for (isa, threads) in [("scalar", "1"), ("avx2", "2"), ("avx512", "4")] {
-        let caps = &features["isa"];
-        let available = match isa {
-            "avx2" => caps["avx2"] == true && caps["fma"] == true && caps["f16c"] == true,
-            "avx512" => {
-                caps["avx512f"] == true
-                    && caps["avx512bw"] == true
-                    && caps["fma"] == true
-                    && caps["f16c"] == true
-            }
-            _ => true,
-        };
-        if !available {
-            continue;
+}
+
+fn verify_real_model_kernels(model: &LoadedModel, tokenizer: &dyn TextTokenizer) {
+    let mut available = Vec::new();
+    for (isa, threads) in [(Isa::Avx2, 2), (Isa::Avx512, 4)] {
+        match model.adapter.select_kernel(isa) {
+            Ok(_) => available.push((isa, threads)),
+            Err(error) if error.code == "unsupported_isa" => {}
+            Err(error) => panic!("{isa:?}: {error}"),
         }
-        for prompt in [PROMPT, "தமிழ் மற்றும் English 123", "Once upon a time"]
-        {
-            let run = |bin, path: &Path| {
-                let output = with_model(bin, "run", model)
-                    .args([
-                        "--prompt",
-                        prompt,
-                        "--context",
-                        "64",
-                        "--max-tokens",
-                        "4",
-                        "--threads",
-                        threads,
-                        "--isa",
-                        isa,
-                        "--logits",
-                    ])
-                    .arg(path)
-                    .output()
-                    .unwrap();
-                assert!(
-                    output.status.success(),
-                    "{isa}: {}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                output
-            };
-            let left_path = scratch.file("rust.f32le");
-            let right_path = scratch.file("cpp.f32le");
-            let left = run(binary, &left_path);
-            let right = run(oracle, &right_path);
-            assert_eq!(left.stdout, right.stdout, "{isa}, {prompt:?}");
-            let manifest = |raw: &[u8]| serde_json::from_slice::<Value>(raw).unwrap();
-            assert_eq!(
-                manifest(&left.stderr)["token_checksum"],
-                manifest(&right.stderr)["token_checksum"]
-            );
-            let left = fs::read(left_path).unwrap();
-            let right = fs::read(right_path).unwrap();
-            assert_eq!(left.len(), right.len());
-            assert!(left.len() >= 151936 * 4 && left.len().is_multiple_of(151936 * 4));
-            let mut max = 0.0_f64;
-            let mut rms = 0.0_f64;
-            let left = left.as_chunks::<4>().0;
-            let right = right.as_chunks::<4>().0;
-            for (left, right) in left
-                .as_chunks::<151936>()
-                .0
-                .iter()
-                .zip(right.as_chunks::<151936>().0)
-            {
-                let mut squared = 0.0;
-                for (&left, &right) in left.iter().zip(right) {
-                    let diff =
-                        f64::from(f32::from_le_bytes(left)) - f64::from(f32::from_le_bytes(right));
-                    assert!(diff.is_finite());
-                    max = max.max(diff.abs());
-                    squared += diff * diff;
-                }
-                rms = rms.max((squared / left.len() as f64).sqrt());
+    }
+
+    for (text, expected_tokens) in [
+        (PROMPT, [12095, 13, 576, 6722]),
+        ("தமிழ் மற்றும் English 123", [19, 20, 21, 22]),
+        ("Once upon a time", [11, 1052, 1033, 220]),
+    ] {
+        let prompt = tokenizer.encode(text, 60).unwrap();
+        let prepare = |isa, threads| {
+            let mut session = model
+                .adapter
+                .session(SessionOptions {
+                    context: 64,
+                    threads,
+                    isa,
+                })
+                .unwrap();
+            for (i, &token) in prompt.iter().enumerate() {
+                session.forward(token, i + 1 == prompt.len()).unwrap();
             }
-            assert!(
-                max <= 0.002 && rms <= 0.0002,
-                "{isa}: {prompt:?}, max={max}, rms={rms}"
+            session
+        };
+        let mut scalar = prepare(Isa::Scalar, 1);
+        let mut accelerated: Vec<_> = available
+            .iter()
+            .map(|&(isa, threads)| (isa, prepare(isa, threads)))
+            .collect();
+        for (step, expected) in expected_tokens.into_iter().enumerate() {
+            let reference = scalar.logits();
+            assert_eq!(reference.len(), model.info.vocabulary);
+            assert_eq!(
+                greedy(reference).unwrap(),
+                expected,
+                "scalar {text:?} step {step}"
             );
-            println!("{isa} {prompt:?} max={max:.8e} rms={rms:.8e}");
+            for (isa, session) in &accelerated {
+                let observed = session.logits();
+                assert_eq!(observed.len(), reference.len());
+                assert_eq!(
+                    greedy(observed).unwrap(),
+                    expected,
+                    "{isa:?} {text:?} step {step}"
+                );
+                let mut max = 0.0_f64;
+                let mut squared = 0.0_f64;
+                for (&actual, &baseline) in observed.iter().zip(reference) {
+                    let difference = f64::from(actual) - f64::from(baseline);
+                    max = max.max(difference.abs());
+                    squared += difference * difference;
+                }
+                let rms = (squared / reference.len() as f64).sqrt();
+                assert!(
+                    max <= 0.002 && rms <= 0.0002,
+                    "{isa:?} {text:?} step {step}: max={max:.8e}, rms={rms:.8e}"
+                );
+            }
+            if step + 1 < expected_tokens.len() {
+                scalar.forward(expected, true).unwrap();
+                for (_, session) in &mut accelerated {
+                    session.forward(expected, true).unwrap();
+                }
+            }
         }
     }
 }
@@ -258,7 +262,7 @@ fn cli_validates_without_model_weights() {
 
 #[test]
 #[ignore = "requires CPUINFER_TEST_MODEL pointing to the pinned GGUF"]
-fn real_model_and_cli_parity() {
+fn real_model_and_cli() {
     use std::os::unix::io::AsRawFd;
 
     let path = PathBuf::from(env::var_os("CPUINFER_TEST_MODEL").expect("set CPUINFER_TEST_MODEL"));
@@ -269,8 +273,9 @@ fn real_model_and_cli_parity() {
     let model = unsafe { open_model(&path) }.unwrap();
     assert_eq!(model.info.sha256, PIN);
     let tokenizer = model.adapter.tokenizer().unwrap();
+    verify_tokenization(tokenizer.as_ref());
+    verify_real_model_kernels(&model, tokenizer.as_ref());
     let prompt = tokenizer.encode(PROMPT, 6).unwrap();
-    assert_eq!(prompt, [785, 6722, 315, 9625, 374]);
     assert_eq!(tokenizer.piece(12095), b" Paris");
     assert_eq!(
         tokenizer.encode(PROMPT, 4).unwrap_err().code,
@@ -330,6 +335,7 @@ fn real_model_and_cli_parity() {
 
     let config = scratch.file("cli.conf");
     let manifest = scratch.file("run.jsonl");
+    let logits = scratch.file("run.f32le");
     fs::write(&config, "threads=3\nmax-tokens=4\ncontext=32\n").unwrap();
     let output = with_model(binary, "run", &path)
         .env("CPUINFER_THREADS", "1")
@@ -337,6 +343,8 @@ fn real_model_and_cli_parity() {
         .arg(config)
         .arg("--manifest")
         .arg(&manifest)
+        .arg("--logits")
+        .arg(&logits)
         .output()
         .unwrap();
     assert!(
@@ -351,6 +359,14 @@ fn real_model_and_cli_parity() {
     assert_eq!(record["generated_tokens"], 4);
     assert_eq!(record["decode_intervals"], 3);
     assert_eq!(record["kv_bytes"], 7340032);
+    assert_eq!(record["logits_capture"], true);
+    let logits = fs::read(logits).unwrap();
+    assert_eq!(logits.len(), 4 * 151936 * size_of::<f32>());
+    let first_step: Vec<_> = logits.as_chunks::<4>().0[..151936]
+        .iter()
+        .map(|&bytes| f32::from_le_bytes(bytes))
+        .collect();
+    assert_eq!(greedy(&first_step).unwrap(), 12095);
 
     let mut child = with_model(binary, "run", &path)
         .args(["--prompt", PROMPT, "--threads", "2", "--max-tokens", "128"])
@@ -392,8 +408,4 @@ fn real_model_and_cli_parity() {
     );
     let row: Value = serde_json::from_slice(&cancelled.stderr).unwrap();
     assert_eq!(row["status"], "cancelled");
-
-    if let Some(oracle) = env::var_os("CPUINFER_BASELINE_BIN") {
-        parity(binary, Path::new(&oracle), &path, &scratch);
-    }
 }

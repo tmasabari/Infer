@@ -1,6 +1,3 @@
 .mmdcheck/
-/build/
-*.gguf
-__pycache__/
-
 /target/
+*.gguf

@@ -158,7 +158,8 @@ Capture hardware:
 lscpu
 grep -m1 '^flags' /proc/cpuinfo
 uname -a
-clang --version
+rustc --version
+cargo --version
 ```
 
 For each benchmark, save the command line, stdout/stderr, git SHAs, effective environment variables and run manifest alongside results. Use the same affinity and thread settings for all contenders.
