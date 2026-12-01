@@ -1,6 +1,6 @@
 # CPUInfer language and framework context
 
-- **Status** Proposed Rust-only architecture and migration plan
+- **Status** Rust port implemented with target-host performance acceptance pending
 - **Scope** CPUInfer on Linux x86-64, with the Ryzen 7 9700X and 64 GB DDR5-5600 as the primary validation system
 - **Implementation baseline** C++20 CPUInfer at [commit `127e610`](https://github.com/tmasabari/Infer/commit/127e61088cefe1fc95a35e7143e3ea4c0e966d0a)
 
@@ -29,7 +29,7 @@ Measure throughput on the target host. Reading approximately 0.64 GB from DRAM p
 | CLI, process diagnostics, and JSONL | Cargo binary, typed configuration, `serde` and `serde_json`, and a small Linux platform module | Current commands, flags and precedence, stdout streaming, error categories and exit behavior, provenance, phase timings, and affinity-aware thread sweeps. |
 | C++ test binaries and Python harnesses | Cargo unit and integration tests plus the benchmark CLI | Checked-in fixture metadata and expected outputs. Refresh full-logit fixtures using the pinned upstream llama.cpp build and the reference helper at the baseline revision. Record model hashes, tool revisions, and comparison tolerances. |
 
-The default Cargo build can replace OpenSSL and PCRE2 with Rust dependencies. Linux system libraries remain available through the Rust standard library or a platform adapter. Optional vendor libraries can be consumed through a feature-gated Rust adapter to their published interfaces. Vendor binaries are external dependencies, so their integration adds an ABI and compatibility responsibility without requiring a first-party C or C++ implementation. [memmap2](https://docs.rs/memmap2/latest/memmap2/struct.MmapOptions.html) · [RustCrypto sha2](https://docs.rs/sha2/latest/sha2/) · [fancy-regex](https://docs.rs/fancy-regex/latest/fancy_regex/) · [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html)
+The Cargo build uses Rust dependencies for SHA-256 and tokenizer pre-splitting. Linux system libraries remain available through the Rust standard library or a platform adapter. Optional vendor libraries can be consumed through a feature-gated Rust adapter to their published interfaces. Vendor binaries are external dependencies, so their integration adds an ABI and compatibility responsibility without requiring a first-party C or C++ implementation. [memmap2](https://docs.rs/memmap2/latest/memmap2/struct.MmapOptions.html) · [RustCrypto sha2](https://docs.rs/sha2/latest/sha2/) · [fancy-regex](https://docs.rs/fancy-regex/latest/fancy_regex/) · [Cargo workspaces](https://doc.rust-lang.org/cargo/reference/workspaces.html)
 
 ## Extendability with one language
 

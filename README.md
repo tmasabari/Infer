@@ -30,7 +30,7 @@ The first delivery is a generic inference foundation. Qwen3.8-Flash-Next is the 
 
 ## CPUInfer track
 
-The `CPUInfer` branch contains a standalone C++20 runtime for one dense Qwen3-0.6B Q8_0 GGUF on Linux x86-64. It supports offline greedy text generation and thread scaling measurements using native CPU kernels. See the [CPUInfer quickstart](docs/cpu-infer/README.md) for the pinned model, build commands, and current validation status.
+The `CPUInfer` branch contains a standalone Rust implementation for one dense Qwen3-0.6B Q8_0 GGUF on Linux x86-64. The original C++ MVP serves as the migration benchmark reference. It supports offline greedy text generation and thread scaling measurements using native CPU kernels. See the [CPUInfer quickstart](docs/cpu-infer/README.md) for the pinned model, build commands, and current validation status.
 
 ## Development principle
 
