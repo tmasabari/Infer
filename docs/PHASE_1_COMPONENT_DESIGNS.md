@@ -64,6 +64,27 @@ flowchart TD
 
 **Dependency rule:** dependencies point toward stable contracts. Model and product logic never receives a HIP handle or raw ggml pointer. Native implementation details stay below the safe wrapper.
 
+### 1.3 Traceability
+
+The requirement registers in [Technical Requirements](TECHNICAL_REQUIREMENTS.md) and [Product Requirements](PRODUCT_REQUIREMENTS.md) are normative; this catalogue and the Phase 1 work packages are design sketches that must be verifiable against them. Use this table to check a component's acceptance evidence against the requirement it serves.
+
+| Component | Owning crate | Work package | Requirement IDs |
+|---|---|---|---|
+| C01 CLI | `infer-cli` | WP-0, WP-1, WP-5 | TR-070..TR-075, PR-008 |
+| C02 Core | `infer-core` | WP-4 | TR-020..TR-025, PR-006 |
+| C03 Registry | `infer-model` | WP-2 | TR-010..TR-015, PR-005 |
+| C04 Fixture adapter | `infer-model-fixture` | WP-2, WP-3, WP-4 | TR-020, NFR-004 |
+| C05 Scheduler | `infer-runtime` | WP-4 | TR-060..TR-066, PR-006 |
+| C06 Runtime/planner/executor | `infer-runtime` | WP-3 | TR-020..TR-025, NFR-010 |
+| C07 Device/backend port | `infer-runtime`, `infer-ggml` | WP-1 | TR-001..TR-005, PR-001 |
+| C08 Safe wrapper | `infer-ggml` | WP-1, WP-3 | NFR-001, NFR-021, NFR-024 |
+| C09 Raw FFI | `infer-ggml-sys` | WP-0, WP-1, WP-3 | NFR-021 |
+| C10 Native bridge | `native/ggml-bridge` | WP-0, WP-1, WP-3 | TR-003, NFR-021 |
+| C11 Observability | `infer-observability` | WP-5 | TR-003, NFR-002, PR-007 |
+| C12 Allocation accounting | `infer-runtime` | WP-5 | TR-033, TR-041, PR-002, NFR-005 |
+
+**Deliberately not covered by Phase 1:** PR-003, PR-004, TR-030..TR-042 (except the partial TR-033 reservation rule and TR-041 safety reserve implemented by C12) and TR-050..TR-056 belong to the Phase 2 memory core and the `infer-memory` crate. Phase 1 is a milestone inside the P0 product scope, not the first release; a Phase 1 gap on those IDs is expected and must not be read as a dropped requirement.
+
 ---
 
 # C01 — CLI and application composition
@@ -364,6 +385,8 @@ pub trait ModelAdapter: Send + Sync {
 }
 ```
 
+**Divergence from the reference architecture:** [Reference Architecture](REFERENCE_ARCHITECTURE.md) §5 also declares `fn state_layout(&self) -> ModelStateLayout;`. That method is intentionally absent here: no Phase 1 caller consumes a state layout and the fixture has no KV or recurrent state. It enters with the Phase 2 memory core. The remaining signatures are identical; do not silently widen the Phase 1 trait.
+
 ### Detailed flow
 1. Receive model metadata and optional adapter ID.
 2. If adapter ID is explicit, resolve exactly that adapter.
@@ -439,6 +462,8 @@ flowchart LR
 ## Purpose
 
 Provide a deterministic workload that proves the model adapter and runtime contracts before a production architecture is implemented. It is a test instrument, not a language model.
+
+It lives in the `infer-model-fixture` crate listed in the [Phase 1 MVP Design](PHASE_1_MVP_DESIGN.md) workspace layout, and is registered at compile time like any other adapter. It is a workspace test instrument, not a published product adapter.
 
 ## Detailed design
 
@@ -1212,11 +1237,13 @@ Phase 1 needs only a small category set such as:
 Do not prematurely add expert, KV, recurrent state and PLE eviction policies; these are later resource types.
 
 ### Accounting invariants
-- `reserved_bytes >= committed_live_bytes` only while reservations are outstanding; reconcile state after every transition.
+- `committed_live_bytes + outstanding_reserved_bytes <= infer_budget - safety_reserve` at every instant.
+- A reservation is either committed or rolled back; `outstanding_reserved_bytes` returns to zero after every allocation attempt.
 - A failed allocation rolls back its reservation.
 - A submitted graph's buffers remain accounted until completion and release.
 - Device-reported free memory is an observation, not the Infer ledger.
 - Unknown external/driver allocations are not attributed to Infer.
+- `committed_live_bytes` returns to zero after orderly shutdown and after every failed request's cleanup.
 
 ### Reservation flow
 1. Receive requested bytes and category.
@@ -1456,17 +1483,17 @@ Errors should be enriched as they cross layers, not swallowed or converted into 
 
 ## 4. Component implementation order and acceptance
 
-| Order | Component(s) | Implementation outcome | Required evidence |
-|---|---|---|---|
-| 1 | C01 | CLI shell, config and composition root | CPU-only config tests and reproducible CLI build |
-| 2 | C09 + C10 | Minimal C ABI and native build | ABI tests, native build, exception containment |
-| 3 | C07 | Device/backend port | RX 9070/gfx1201 discovery and explicit selection |
-| 4 | C08 | Safe wrapper ownership | Handle lifecycle and completion lifetime tests |
-| 5 | C03 + C04 | Registry and fixture adapter | CPU-only plan/probe tests |
-| 6 | C06 + C12 | Graph execution and allocation ledger | HIP graph matches reference; allocation reconciles |
-| 7 | C02 + C05 | Request lifecycle and single-request scheduling | Streaming, Busy response, cancellation tests |
-| 8 | C11 | Observability and run manifest | Structured output, provenance and timing checks |
-| 9 | All | End-to-end hardening | Phase 1 acceptance matrix passes |
+| Order | Component(s) | Work package | Implementation outcome | Required evidence |
+|---|---|---|---|---|
+| 1 | C01 + C09 + C10 | WP-0 | CLI shell, config, composition root, minimal C ABI and native build | CPU-only config tests, ABI tests, reproducible native build, exception containment |
+| 2 | C07 + C08 | WP-1 | Device/backend port and safe handle ownership | RX 9070/gfx1201 discovery, explicit selection, handle lifecycle and completion tests |
+| 3 | C03 + C04 | WP-2 | Registry and fixture adapter | CPU-only plan/probe tests |
+| 4 | C06 | WP-3 | Graph execution | HIP graph matches reference |
+| 5 | C02 + C05 | WP-4 | Request lifecycle and single-request scheduling | Streaming, Busy response, cancellation tests |
+| 6 | C11 + C12 | WP-5 | Observability, run manifest and allocation ledger | Structured output, provenance and timing checks; allocation reconciles |
+| 7 | All | WP-5 | End-to-end hardening | Phase 1 acceptance matrix passes |
+
+This order is the Phase 1 work-package sequence from [Phase 1 MVP Design](PHASE_1_MVP_DESIGN.md) §14; keep the two tables in sync when either changes. Allocation accounting (C12) lands with WP-5, not with graph execution, because its budget and reserve policy only become meaningful once telemetry can show the ledger.
 
 The order may overlap where it reduces integration risk, but do not build the model adapter around unverified backend operations.
 
