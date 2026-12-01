@@ -26,7 +26,9 @@ The preferred combination from the research is:
 
 | Document | Purpose |
 |---|---|
+| [Product requirements](PRODUCT_REQUIREMENTS.md) | CPU MVP user outcomes, scope and acceptance criteria |
 | [Architecture](ARCHITECTURE.md) | Scope, layers, ownership, dispatch and execution design |
+| [MVP design context](MVP_DESIGN_CONTEXT.md) | Module responsibilities, interfaces, lifecycle, comics and execution diagrams for the first CPU implementation milestone |
 | [Backend research](BACKEND_RESEARCH.md) | Comparison of llm.asm, ik_llama.cpp, openset-llm, ZenDNN and AOCL |
 | [Kernel design](KERNEL_DESIGN.md) | SIMD, quantization, GEMV/GEMM, attention, memory and threading |
 | [Benchmark plan](BENCHMARK_PLAN.md) | Controlled Ryzen measurements and acceptance criteria |

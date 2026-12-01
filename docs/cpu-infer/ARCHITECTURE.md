@@ -1,6 +1,6 @@
 # CPUInfer architecture
 
-**Status:** Proposed architecture  
+**Status:** Proposed architecture
 **Scope:** CPU inference track on AMD Zen 5; design only.
 
 ## 1. Design objective
@@ -20,16 +20,16 @@ Do not copy entire upstream runtimes. Extract and validate techniques behind a n
 
 Initial validation host:
 
-| Item | Target |
-|---|---|
-| CPU | AMD Ryzen 7 9700X, Zen 5, 8 cores / 16 threads |
-| Memory | 64 GB DDR5 dual-channel |
-| OS | Native Ubuntu Linux |
-| Compiler | Clang/LLVM with Ninja; GCC may be used for cross-checks |
-| ISA | Runtime-detected AVX2 and available AVX-512 extensions |
-| First model | Qwen3-0.6B or Qwen3.5-0.8B |
-| Input format | GGUF initially |
-| Workload | Single-stream prompt prefill and autoregressive decode |
+| Item         | Target                                                  |
+| ------------ | ------------------------------------------------------- |
+| CPU          | AMD Ryzen 7 9700X, Zen 5, 8 cores / 16 threads          |
+| Memory       | 64 GB DDR5 dual-channel                                 |
+| OS           | Native Ubuntu Linux                                     |
+| Compiler     | Clang/LLVM with Ninja; GCC may be used for cross-checks |
+| ISA          | Runtime-detected AVX2 and available AVX-512 extensions  |
+| First model  | Qwen3-0.6B or Qwen3.5-0.8B                              |
+| Input format | GGUF initially                                          |
+| Workload     | Single-stream prompt prefill and autoregressive decode  |
 
 Do not hard-code an ISA assumption based only on the CPU model string. Detect the actual process-visible feature set at runtime and retain a scalar fallback. Record BIOS, kernel, compiler and microcode context in benchmark manifests.
 
@@ -115,14 +115,14 @@ The native backend is always available and owns formats not supported by externa
 
 Optional backends:
 
-| Backend | Intended role |
-|---|---|
-| Native scalar | Correctness oracle and fallback |
-| Native AVX2 | Portable optimized fallback |
-| Native AVX-512 | Zen 5 optimized quantized and floating-point kernels |
-| AOCL-DLP | Evaluate supported low-precision and fused deep-learning GEMM |
-| AOCL-BLAS | Evaluate dense GEMM and relevant BLAS operations |
-| ZenDNN LowOHA | Evaluate direct operators, grouped GEMM, SDPA and GDN |
+| Backend        | Intended role                                                 |
+| -------------- | ------------------------------------------------------------- |
+| Native scalar  | Correctness oracle and fallback                               |
+| Native AVX2    | Portable optimized fallback                                   |
+| Native AVX-512 | Zen 5 optimized quantized and floating-point kernels          |
+| AOCL-DLP       | Evaluate supported low-precision and fused deep-learning GEMM |
+| AOCL-BLAS      | Evaluate dense GEMM and relevant BLAS operations              |
+| ZenDNN LowOHA  | Evaluate direct operators, grouped GEMM, SDPA and GDN         |
 
 A backend is selected only when it supports the exact tensor format, strides, alignment and operation semantics. Unsupported combinations fall back explicitly; no implicit lossy conversion.
 

@@ -1,6 +1,8 @@
-# Infer — Product Requirements
+# Infer GPU Inference — Product Requirements
 
 **Status:** Initial product baseline | **Version:** 0.1 | **Date:** 2026-11-26
+
+**Scope:** GPU inference on the HIP track. CPU inference has a separate [product requirements document](../cpu-infer/PRODUCT_REQUIREMENTS.md); its MVP does not inherit the GPU-specific requirements or identifiers below.
 
 ## 1. Product vision
 
