@@ -12,12 +12,12 @@ The first delivery is a generic inference foundation. Qwen3.8-Flash-Next is the 
 
 - [FLYX performance study and adoption plan](docs/research/FLYX_PERFORMANCE_AND_ADOPTION_PLAN.md) — analysis of FLYX's reported performance mechanisms, portability across NVIDIA/AMD/CPU/Intel, and a staged learning/adoption roadmap for Infer.
 
-- [Product requirements](docs/PRODUCT_REQUIREMENTS.md) — user value, Pareto priorities, scope and success criteria.
-- [Technical requirements](docs/TECHNICAL_REQUIREMENTS.md) — functional/non-functional requirements, Rust/FFI constraints and verification.
-- [Reference architecture](docs/REFERENCE_ARCHITECTURE.md) — subsystem boundaries, model adapters, tiered memory and execution flow.
-- [Phase 1 MVP design](docs/PHASE_1_MVP_DESIGN.md) — implementation-level design, contracts, native boundary, execution flow, testing, work packages and exit criteria.
-- [Phase 1 component designs](docs/PHASE_1_COMPONENT_DESIGNS.md) — detailed designs for every Phase 1 component, with comic-style walkthroughs, activity diagrams, flowcharts, lifecycle rules and verification criteria.
-- [CPUInfer research and design](docs/cpu-infer/README.md) — separate CPU execution research track for AMD Ryzen, including architecture, backend evaluation, kernels, benchmarking and implementation roadmap.
+- [Product requirements](docs/gpuinfer/PRODUCT_REQUIREMENTS.md) — user value, Pareto priorities, scope and success criteria.
+- [Technical requirements](docs/gpuinfer/TECHNICAL_REQUIREMENTS.md) — functional/non-functional requirements, Rust/FFI constraints and verification.
+- [Reference architecture](docs/gpuinfer/REFERENCE_ARCHITECTURE.md) — subsystem boundaries, model adapters, tiered memory and execution flow.
+- [Phase 1 MVP design](docs/gpuinfer/PHASE_1_MVP_DESIGN.md) — implementation-level design, contracts, native boundary, execution flow, testing, work packages and exit criteria.
+- [Phase 1 component designs](docs/gpuinfer/PHASE_1_COMPONENT_DESIGNS.md) — detailed designs for every Phase 1 component, with comic-style walkthroughs, activity diagrams, flowcharts, lifecycle rules and verification criteria.
+- [CPUInfer MVP](docs/cpu-infer/README.md) — build instructions, model artifact, validation, benchmarking, and CPU design documents.
 
 ## Core architectural direction
 
@@ -30,11 +30,7 @@ The first delivery is a generic inference foundation. Qwen3.8-Flash-Next is the 
 
 ## CPUInfer track
 
-CPUInfer is a research/design track on the `CPUInfer` branch. It evaluates a minimal native CPU executor and optional AMD math backends for Ryzen-class systems. It complements the GPU-first baseline; it does not change the initial product target or claim that CPU inference is implemented.
-
-## Current status
-
-Documentation baseline only. No inference engine implementation or performance claim is implied by these documents. See the technical requirements and Phase 1 design documents for unresolved source/API and model-compatibility questions.
+The `CPUInfer` branch contains a standalone C++20 runtime for one dense Qwen3-0.6B Q8_0 GGUF on Linux x86-64. It supports offline greedy text generation and thread scaling measurements using native CPU kernels. See the [CPUInfer quickstart](docs/cpu-infer/README.md) for the pinned model, build commands, and current validation status.
 
 ## Development principle
 
