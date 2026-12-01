@@ -318,6 +318,7 @@ infer/
     infer-ggml/
     infer-observability/
     infer-testkit/
+    infer-model-fixture/      # Phase 1 deterministic test adapter
     infer-model-qwen38/       # add after generic foundation
   native/
     ggml-bridge/              # small C ABI shim; CMake/Ninja
@@ -325,6 +326,8 @@ infer/
     PRODUCT_REQUIREMENTS.md
     TECHNICAL_REQUIREMENTS.md
     REFERENCE_ARCHITECTURE.md
+    PHASE_1_MVP_DESIGN.md
+    PHASE_1_COMPONENT_DESIGNS.md
   tests/
   benchmarks/
 ~~~

@@ -157,6 +157,7 @@ Suggested modular monolith:
 - infer-ggml: safe wrappers for ggml contexts, buffers, graphs and events.
 - infer-observability: metrics, structured logs and tracing.
 - infer-testkit: fixtures, fake providers and reference comparisons.
+- infer-model-fixture: deterministic Phase 1 test adapter; a workspace test instrument, never a product adapter.
 - infer-model-qwen38: first model adapter, added after generic foundation.
 - native/ggml-bridge: small C ABI shim built with CMake/Ninja.
 

@@ -287,6 +287,8 @@ Infer/
 
 Crate boundaries can be collapsed if early implementation demonstrates that separate crates add friction without protecting ownership or portability. The raw FFI crate and native bridge should remain isolated.
 
+**Relation to the product workspace:** [Technical Requirements](TECHNICAL_REQUIREMENTS.md) §6 and [Reference Architecture](REFERENCE_ARCHITECTURE.md) §10 additionally list `infer-memory` and `infer-model-qwen38`. They are absent here on purpose: the tiered memory coordinator and the first production model adapter are Phase 2 work. `infer-model-fixture` is a workspace test instrument, never a product adapter.
+
 ### 5.1 Dependency policy
 
 - Pin Rust toolchain and crate dependencies through `rust-toolchain.toml` and `Cargo.lock`.
@@ -377,6 +379,8 @@ pub trait ModelAdapter: Send + Sync {
 Phase 1 uses a fixture adapter. The contract must not include HIP handles, ggml pointers, device allocation methods or model-family conditionals. The adapter describes logical operations and requirements; the runtime resolves them against the selected backend.
 
 The first contract should cover only what the fixture requires. Do not prematurely encode every future Qwen3.8 feature into a large generic schema. Extend capabilities when a real adapter requires them.
+
+The [Reference Architecture](REFERENCE_ARCHITECTURE.md) adapter contract also exposes `state_layout()` for KV and recurrent-state residency. It is deliberately not part of this Phase 1 trait: no Phase 1 caller consumes it and the fixture has no model state. Add it when the Phase 2 memory core needs it, together with the consumer that requires it.
 
 ### 6.4 Execution plan
 
@@ -773,20 +777,22 @@ Testing is layered so most correctness checks do not require the GPU.
 
 ### 13.5 Acceptance matrix
 
-| ID | Test | Pass condition |
-|---|---|---|
-| P1-VT-01 | Clean build | Reproducible documented build succeeds |
-| P1-VT-02 | Device discovery | RX 9070 / gfx1201 correctly identified |
-| P1-VT-03 | Explicit selection | Missing/mismatched device fails without fallback |
-| P1-VT-04 | FFI lifecycle | Native handles create/destroy safely over repeated cycles |
-| P1-VT-05 | Generic adapter | Fixture plan validates without core model-family conditionals |
-| P1-VT-06 | HIP graph | GPU result matches reference within declared tolerance |
-| P1-VT-07 | Streaming lifecycle | Incremental events and bounded output work |
-| P1-VT-08 | Cancellation | No use-after-free; one terminal cancellation event |
-| P1-VT-09 | Memory accounting | Infer-owned allocations reconcile after request/shutdown |
-| P1-VT-10 | Telemetry | Run manifest contains required identity and timing fields |
-| P1-VT-11 | Failure recovery | Native/backend failures return structured errors and clean up |
-| P1-VT-12 | Repeatability | Repeated runs do not show unbounded resource growth |
+| ID | Test | Pass condition | Parent requirement/test |
+|---|---|---|---|
+| P1-VT-01 | Clean build | Reproducible documented build succeeds | — |
+| P1-VT-02 | Device discovery | RX 9070 / gfx1201 correctly identified | VT-001 |
+| P1-VT-03 | Explicit selection | Missing/mismatched device fails without fallback | VT-001 |
+| P1-VT-04 | FFI lifecycle | Native handles create/destroy safely over repeated cycles | VT-002 |
+| P1-VT-05 | Generic adapter | Fixture plan validates without core model-family conditionals | VT-010 |
+| P1-VT-06 | HIP graph | GPU result matches reference within declared tolerance | NFR-004 (fixture-level; VT-012 is the Phase 2 model case) |
+| P1-VT-07 | Streaming lifecycle | Incremental events and bounded output work | PR-006 |
+| P1-VT-08 | Cancellation | No use-after-free; one terminal cancellation event | VT-015 |
+| P1-VT-09 | Memory accounting | Infer-owned allocations reconcile after request/shutdown | VT-003 |
+| P1-VT-10 | Telemetry | Run manifest contains required identity and timing fields | PR-007 |
+| P1-VT-11 | Failure recovery | Native/backend failures return structured errors and clean up | VT-006 |
+| P1-VT-12 | Repeatability | Repeated runs do not show unbounded resource growth | VT-002, VT-015 |
+
+VT-004..VT-009 (residency, leases, transfer failure, KV paging, recurrent state, backpressure) and VT-011..VT-013 (Qwen metadata, Qwen execution, long context) are Phase 2 acceptance tests; they are not expected to pass in Phase 1. VT-014 applies to Phase 1 only as the fixture benchmark protocol, never as a model performance claim. P1-VT-01 and P1-VT-07 have no parent test in the technical register; if they stay in the acceptance matrix, add them to [Technical Requirements](TECHNICAL_REQUIREMENTS.md) §7 so the register stays complete.
 
 ---
 
@@ -801,6 +807,8 @@ Deliver in small increments. Each work package should have tests and a reviewabl
 - Record compiler, ROCm/HIP and CMake/Ninja prerequisites.
 - Add `infer --version` with source revision/build identity.
 
+**Components:** C01 (CLI shell and composition root), C09, C10.
+
 **Exit:** clean checkout can build a minimal CLI and native bridge.
 
 ### WP-1 — Native device discovery
@@ -808,6 +816,8 @@ Deliver in small increments. Each work package should have tests and a reviewabl
 - Add safe Rust wrappers and explicit handle ownership.
 - Validate selected RX 9070 / gfx1201.
 - Add `infer doctor` and `infer devices`.
+
+**Components:** C07, C08 (handle ownership), C01 (`doctor`, `devices`).
 
 **Exit:** CLI reports the correct target device and fails safely for invalid selection.
 
@@ -817,6 +827,8 @@ Deliver in small increments. Each work package should have tests and a reviewabl
 - Add plan validation independent of GPU.
 - Keep model and backend dependencies one-way.
 
+**Components:** C03, C04.
+
 **Exit:** fixture plan is testable on CPU and contains no native handles.
 
 ### WP-3 — Graph execution vertical slice
@@ -824,6 +836,8 @@ Deliver in small increments. Each work package should have tests and a reviewabl
 - Implement safe graph, buffer and completion wrappers.
 - Submit graph to HIP backend.
 - Compare output to CPU/reference result.
+
+**Components:** C06, C08 (graph, buffer and completion wrappers), C09/C10 extension.
 
 **Exit:** deterministic GPU graph execution passes on RX 9070.
 
@@ -833,6 +847,8 @@ Deliver in small increments. Each work package should have tests and a reviewabl
 - Implement cancellation and safe drain semantics.
 - Add deterministic fixture generation.
 
+**Components:** C02, C05, C04 (deterministic fixture events).
+
 **Exit:** request completes/cancels correctly and releases resources only after backend completion.
 
 ### WP-5 — Telemetry, diagnostics and hardening
@@ -840,6 +856,8 @@ Deliver in small increments. Each work package should have tests and a reviewabl
 - Add allocation accounting and safety reserve.
 - Add lifecycle/failure/stress tests.
 - Document limitations and reproducible commands.
+
+**Components:** C11, C12.
 
 **Exit:** all Phase 1 acceptance tests pass on the target environment.
 
