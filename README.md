@@ -10,6 +10,8 @@ The first delivery is a generic inference foundation. Qwen3.8-Flash-Next is the 
 
 ## Context and design documents
 
+- [FLYX performance study and adoption plan](docs/research/FLYX_PERFORMANCE_AND_ADOPTION_PLAN.md) — analysis of FLYX's reported performance mechanisms, portability across NVIDIA/AMD/CPU/Intel, and a staged learning/adoption roadmap for Infer.
+
 - [Product requirements](docs/PRODUCT_REQUIREMENTS.md) — user value, Pareto priorities, scope and success criteria.
 - [Technical requirements](docs/TECHNICAL_REQUIREMENTS.md) — functional/non-functional requirements, Rust/FFI constraints and verification.
 - [Reference architecture](docs/REFERENCE_ARCHITECTURE.md) — subsystem boundaries, model adapters, tiered memory and execution flow.
