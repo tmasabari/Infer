@@ -92,6 +92,7 @@ The runtime uses a fixed dense Qwen3 executor with grouped-query attention and a
 | [Product requirements](PRODUCT_REQUIREMENTS.md) | CPU MVP outcomes and acceptance criteria |
 | [Architecture](ARCHITECTURE.md) | Ownership, dispatch, and execution design |
 | [MVP design context](MVP_DESIGN_CONTEXT.md) | Module boundaries, lifecycle, and implementation gates |
+| [Language and framework context](LANGUAGE_AND_FRAMEWORK_CONTEXT.md) | Rust/C++ split, plugin boundaries, and performance validation |
 | [Backend research](../research/BACKEND_RESEARCH.md) | Upstream engines and optional AMD libraries |
 | [Kernel design](KERNEL_DESIGN.md) | SIMD, quantization, attention, memory, and threading |
 | [Benchmark plan](BENCHMARK_PLAN.md) | Controlled Ryzen workloads and evidence |
