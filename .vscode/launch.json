@@ -1,0 +1,38 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug CPUInfer features",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["build", "--locked", "--bin", "cpuinfer"],
+        "filter": { "name": "cpuinfer", "kind": "bin" }
+      },
+      "args": ["features"],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug library tests",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["test", "--locked", "--lib", "--no-run"],
+        "filter": { "name": "cpuinfer", "kind": "lib" }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Debug integration tests",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": {
+        "args": ["test", "--locked", "--test", "rust_model", "--no-run"],
+        "filter": { "name": "rust_model", "kind": "test" }
+      },
+      "args": [],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

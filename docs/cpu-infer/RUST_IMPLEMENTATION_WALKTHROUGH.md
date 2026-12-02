@@ -2,6 +2,64 @@
 
 This guide sets up CPUInfer on a fresh **Ubuntu Linux x86-64** machine with VS Code. It covers the developer toolchain, model download, build, tests, and benchmarks. Run the project commands from the root of the cloned `Infer` repository. Model weights go under `models/`, and build and benchmark outputs go under `target/`.
 
+## Setup performed on this machine
+
+On 2026-12-02, the checkout at `/home/tmasabari/code/Infer` had the system linker and development packages, VS Code, and CodeLLDB already installed. System Rust 1.93.1 was present, but rustup was not. The following commands installed rustup and the project toolchain; rustup also added `. "$HOME/.cargo/env"` to `.bashrc` and `.profile`. Setting the default affects other Rust projects that do not select their own toolchain; this checkout selects 1.100.1 independently via `rust-toolchain.toml`.
+
+```bash
+cd /home/tmasabari/code/Infer
+mkdir -p target/setup
+curl --proto '=https' --tlsv1.2 -fLsS https://sh.rustup.rs -o target/setup/rustup-init.sh
+sh target/setup/rustup-init.sh -y --profile minimal --default-toolchain none
+. "$HOME/.cargo/env"
+rustup toolchain install 1.100.1 --profile minimal --component rustfmt --component clippy --component rust-src
+rustup default 1.100.1
+rustup component add rustfmt clippy rust-src --toolchain 1.100.1
+rustup show active-toolchain
+rustc --version
+cargo --version
+code --install-extension rust-lang.rust-analyzer --force
+code --list-extensions --show-versions
+cargo fetch --locked
+cargo check --locked --lib
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+The check, format, Clippy, and ordinary tests passed. The model-backed test was ignored because the pinned model was not supplied. Restart VS Code or open a new terminal if it does not see `rustup`; `. "$HOME/.cargo/env"` updates the current shell.
+
+The file already present at `/mnt/8462F59B62F591E2/models/Qwen3.5-0.8B/Qwen3.5-0.8B.Q6_K.gguf` is a different model and quantization. Its SHA-256 was checked with:
+
+```bash
+sha256sum /mnt/8462F59B62F591E2/models/Qwen3.5-0.8B/Qwen3.5-0.8B.Q6_K.gguf
+```
+
+It returned `13e5e071a8ac5c9baee5942780a440b428993ddff41bb174d23d6730948eb3a5`. CPUInfer supports the pinned Qwen3-0.6B Q8_0 artifact below, checks its hash, and does not support Q6_K, so the existing file was not copied. Download the supported artifact as described in section 4 before running model tests.
+
+The `Rust CPUInfer` VS Code profile was created and opened, then the extensions were installed and verified in that profile:
+
+```bash
+code --profile 'Rust CPUInfer' --install-extension rust-lang.rust-analyzer --install-extension vadimcn.vscode-lldb
+code --profile 'Rust CPUInfer' --list-extensions --show-versions
+```
+
+Open the checkout with `code --profile "Rust CPUInfer" /home/tmasabari/code/Infer`. The repository's `.vscode/settings.json` selects rust-analyzer formatting on save and Clippy diagnostics; `.vscode/extensions.json` recommends rust-analyzer and CodeLLDB. The tasks provide build, test, Clippy, and format checks. The CodeLLDB launch configurations cover the `features` CLI command, library tests, and integration tests. Use rust-analyzer's inline **Run Test** and **Debug** actions to target individual tests.
+
+The workspace configuration and debug build targets were checked with:
+
+```bash
+jq empty .vscode/*.json
+git diff --check
+. "$HOME/.cargo/env"
+cargo build --locked --bin cpuinfer
+cargo test --locked --lib --no-run
+cargo test --locked --test rust_model --no-run
+./target/debug/cpuinfer features
+```
+
+These commands passed; the CodeLLDB launches were not exercised in the VS Code UI. The integration test requiring model weights still needs the pinned artifact described below.
+
 ## 1. Install the system dependencies and clone
 
 Open a Bash terminal. The packages below provide Git, HTTPS downloads, the Linux linker and C library development files, and the CPU tools used for benchmarking.
