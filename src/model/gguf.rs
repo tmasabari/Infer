@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use crate::{Error, MIB, Result, error::size_overflow, platform};
 
 const MAX_HEADER: usize = 32 * MIB;
-const MAX_ARRAY: usize = 151_936;
+const MAX_ARRAY: usize = 248_320;
 
 pub struct Artifact {
     map: Mmap,
@@ -42,6 +42,12 @@ impl Artifact {
 
     pub fn bytes(&self) -> &[u8] {
         &self.map
+    }
+
+    pub fn fingerprint(&self) -> (String, f64) {
+        let start = Instant::now();
+        let hash = format!("{:x}", Sha256::digest(&self.map));
+        (hash, platform::ms(start.elapsed()))
     }
 
     pub fn verify(&self, size: usize, sha256: &str) -> Result<f64> {
@@ -157,10 +163,25 @@ pub enum Value<'a> {
     Other,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DType {
     F32,
+    F16,
+    BF16,
     Q8,
+    Q6K,
+}
+
+impl DType {
+    fn row_bytes(self, columns: usize) -> Option<usize> {
+        match self {
+            Self::F32 => columns.checked_mul(4),
+            Self::F16 | Self::BF16 => columns.checked_mul(2),
+            Self::Q8 if columns.is_multiple_of(32) => (columns / 32).checked_mul(34),
+            Self::Q6K if columns.is_multiple_of(256) => (columns / 256).checked_mul(210),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -168,7 +189,7 @@ pub struct Tensor {
     pub columns: usize,
     pub rows: usize,
     dimensions: u32,
-    dtype: DType,
+    pub dtype: DType,
     offset: usize,
     len: usize,
 }
@@ -240,11 +261,14 @@ impl<'a> Gguf<'a> {
             };
             let dtype = match reader.u32()? {
                 0 => DType::F32,
+                1 => DType::F16,
                 8 => DType::Q8,
+                14 => DType::Q6K,
+                30 => DType::BF16,
                 _ => {
                     return Err(Error::new(
                         "unsupported_quantization",
-                        format!("only F32 and Q8_0 are supported; tensor: {name}"),
+                        format!("unsupported GGUF tensor type: {name}"),
                     ));
                 }
             };
@@ -252,13 +276,12 @@ impl<'a> Gguf<'a> {
             if columns == 0 || rows == 0 {
                 return Err(invalid(format!("zero tensor dimension: {name}")));
             }
-            let stride = match dtype {
-                DType::F32 => columns.checked_mul(4),
-                DType::Q8 if columns.is_multiple_of(32) => (columns / 32).checked_mul(34),
-                DType::Q8 => {
-                    return Err(invalid(format!("Q8_0 row is not a multiple of 32: {name}")));
-                }
-            };
+            if (dtype == DType::Q8 && !columns.is_multiple_of(32))
+                || (dtype == DType::Q6K && !columns.is_multiple_of(256))
+            {
+                return Err(invalid(format!("incomplete quantization block: {name}")));
+            }
+            let stride = dtype.row_bytes(columns);
             let len = stride
                 .and_then(|n| n.checked_mul(rows))
                 .ok_or_else(size_overflow)?;
@@ -314,6 +337,23 @@ impl<'a> Gguf<'a> {
 
     pub fn tensor_count(&self) -> usize {
         self.tensors.len()
+    }
+
+    pub fn contains_tensor(&self, name: &str) -> bool {
+        self.tensors.contains_key(name)
+    }
+
+    pub fn checked_tensor(
+        &self, name: &str, columns: usize, rows: usize, rank: u32, types: &[DType],
+    ) -> Result<Tensor> {
+        let tensor = self.tensors.get(name)
+            .ok_or_else(|| Error::new("unsupported_model", format!("missing tensor: {name}")))?;
+        if tensor.dimensions != rank || tensor.columns != columns || tensor.rows != rows
+            || !types.contains(&tensor.dtype)
+        {
+            return Err(Error::new("unsupported_model", format!("unexpected tensor shape or type: {name}")));
+        }
+        Ok(*tensor)
     }
 
     pub fn tensor(&self, name: &str, columns: usize, rows: usize, dtype: DType) -> Result<Tensor> {

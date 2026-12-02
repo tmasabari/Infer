@@ -123,7 +123,7 @@ impl Manifest<'_> {
             "page_faults_major": run.after.major_faults - run.before.major_faults,
             "voluntary_switches": run.after.voluntary_switches - run.before.voluntary_switches,
             "involuntary_switches": run.after.involuntary_switches - run.before.involuntary_switches,
-            "tokenizer": "qwen2-byte-bpe", "template": "raw", "sampler": "greedy-first-max",
+            "tokenizer": self.model.adapter.tokenizer_name(), "template": "raw", "sampler": "greedy-first-max",
             "tokenizer_init_ms": self.tokenizer_ms, "tokenization_ms": self.tokenization_ms,
             "request_prepare_ms": run.prepare_ms, "request_ms": run.request_ms, "prefill_ms": run.prefill_ms,
             "prefill_tok_s": rate(run.prefill_tokens, run.prefill_ms),

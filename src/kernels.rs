@@ -154,7 +154,7 @@ fn half_bits(block: &[u8]) -> u16 {
     u16::from_le_bytes([block[0], block[1]])
 }
 
-fn half_scale(bits: u16) -> f32 {
+pub(crate) fn half_scale(bits: u16) -> f32 {
     let bits = u32::from(bits);
     let sign = (bits & 0x8000) << 16;
     let exponent = (bits >> 10) & 31;

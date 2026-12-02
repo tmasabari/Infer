@@ -178,7 +178,7 @@ pub fn parse(args: &[String]) -> Result<Config> {
 
     if command != Command::Features && model.as_os_str().is_empty() {
         return Err(invalid(
-            "supply --model with the official Qwen3-0.6B Q8_0 GGUF path",
+            "supply --model with a supported GGUF path",
         ));
     }
     if (runs || command == Command::Tokenize) && (prompt.is_empty() || prompt.len() > 65536) {

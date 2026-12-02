@@ -151,7 +151,7 @@ pub fn load(artifact: Artifact, layout: Layout, validation_ms: f64) -> Result<Lo
         artifact: "Qwen3-0.6B-Q8_0.gguf",
         architecture: "qwen3",
         artifact_revision: "23749fefcc72300e3a2ad315e1317431b06b590a",
-        sha256: SHA,
+        sha256: SHA.into(),
         mapped_pageable_bytes: artifact.bytes().len(),
         pinned_bytes: 0,
         packed_bytes: 0,

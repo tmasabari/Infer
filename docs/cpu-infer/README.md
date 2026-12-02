@@ -1,6 +1,6 @@
 # CPUInfer
 
-CPUInfer runs one local text-generation request at a time on a Linux x86-64 CPU. The Rust implementation supports the pinned Qwen3-0.6B Q8_0 GGUF, a scalar reference path, and runtime-dispatched AVX2 and AVX-512. Once the artifact is present, inference runs offline.
+CPUInfer runs one local text-generation request at a time on a Linux x86-64 CPU. The Rust implementation supports the pinned Qwen3-0.6B Q8_0 GGUF, a scalar reference path, and runtime-dispatched AVX2 and AVX-512. Once the artifact is present, inference runs offline. A separate experimental Qwen3.5-0.8B Q6_K hybrid adapter is described in [Qwen3.5 support](QWEN35_SUPPORT.md); its build and real-model parity are not yet verified.
 
 ## Build and run
 

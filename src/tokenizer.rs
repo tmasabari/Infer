@@ -9,6 +9,8 @@ use crate::{Error, Result};
 
 const SPLIT: &str = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+const SPLIT_35: &str = r"(?:'[sS]|'[tT]|'[rR][eE]|'[vV][eE]|'[mM]|'[lL][lL]|'[dD])|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
 pub struct Tokenizer {
     regex: Regex,
     pieces: Vec<Vec<u8>>,
@@ -22,6 +24,17 @@ fn unsupported(message: &str) -> Error {
 
 impl Tokenizer {
     pub fn new(tokens: Vec<&str>, types: Vec<i32>, merges: Vec<&str>) -> Result<Self> {
+        Self::with_pattern(tokens, types, merges, SPLIT)
+    }
+
+    pub fn qwen35(tokens: Vec<&str>, types: Vec<i32>, merges: Vec<&str>) -> Result<Self> {
+        Self::with_pattern(tokens, types, merges, SPLIT_35)
+    }
+
+    fn with_pattern(tokens: Vec<&str>, types: Vec<i32>, merges: Vec<&str>, pattern: &str) -> Result<Self> {
+        if tokens.len() != types.len() {
+            return Err(unsupported("token and type counts differ"));
+        }
         let mut inverse = [None; 324];
         let mut next = 256;
         for byte in 0..=255u8 {
@@ -85,7 +98,7 @@ impl Tokenizer {
                 return Err(unsupported("duplicate BPE merge"));
             }
         }
-        let regex = Regex::new(SPLIT).map_err(|e| Error::new("tokenizer_init", e.to_string()))?;
+        let regex = Regex::new(pattern).map_err(|e| Error::new("tokenizer_init", e.to_string()))?;
         Ok(Self {
             regex,
             pieces,

@@ -1,5 +1,7 @@
 mod gguf;
 mod qwen;
+mod qwen35;
+mod quant;
 
 use std::{path::Path, time::Instant};
 
@@ -14,7 +16,7 @@ pub struct ModelInfo {
     pub artifact: &'static str,
     pub architecture: &'static str,
     pub artifact_revision: &'static str,
-    pub sha256: &'static str,
+    pub sha256: String,
     pub mapped_pageable_bytes: usize,
     pub pinned_bytes: usize,
     pub packed_bytes: usize,
@@ -56,6 +58,7 @@ pub trait Session {
 pub trait ModelAdapter {
     fn select_kernel(&self, isa: Isa) -> Result<SelectedKernel>;
     fn tokenizer(&self) -> Result<Box<dyn TextTokenizer + '_>>;
+    fn tokenizer_name(&self) -> &'static str { "qwen2-byte-bpe" }
     fn kv_layout(&self) -> &'static str;
     fn kv_bytes(&self, context: usize) -> Result<usize>;
     fn state_bytes(&self, context: usize) -> Result<usize>;
@@ -86,9 +89,14 @@ pub unsafe fn open_model(path: &Path) -> Result<LoadedModel> {
             let validation_ms = platform::ms(start.elapsed());
             qwen::load(artifact, layout, validation_ms)
         }
+        Some(Value::Text("qwen35")) => {
+            let layout = qwen35::Layout::from_gguf(artifact.bytes(), archive)?;
+            let validation_ms = platform::ms(start.elapsed());
+            qwen35::load(artifact, layout, validation_ms)
+        }
         _ => Err(Error::new(
             "unsupported_model",
-            "unsupported GGUF architecture; use the official Qwen3-0.6B Q8_0 GGUF",
+            "unsupported GGUF architecture; expected qwen3 or qwen35",
         )),
     }
 }
