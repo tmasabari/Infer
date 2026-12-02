@@ -14,7 +14,8 @@ const FD: usize = 256;
 const FHEADS: usize = 8;
 const KV: usize = 2 * FD;
 const ROTARY: usize = 64;
-pub(super) const LINEAR_STATE: usize = CONV * HISTORY + HEADS * D * D;
+const DELTA_STRIDE: usize = D * D + D;
+pub(super) const LINEAR_STATE: usize = CONV * HISTORY + HEADS * DELTA_STRIDE;
 
 pub(super) struct Full {
     pub q: Tensor, pub k: Tensor, pub v: Tensor,
@@ -33,7 +34,7 @@ impl AttentionState {
     pub fn new(attn: &Attention, context: usize) -> Result<Self> {
         Ok(match attn {
             Attention::Full(_) => Self::Full { k: zeroed(context * KV)?, v: zeroed(context * KV)? },
-            Attention::Linear(_) => Self::Linear { conv: zeroed(CONV * HISTORY)?, delta: zeroed(HEADS * D * D)? },
+            Attention::Linear(_) => Self::Linear { conv: zeroed(CONV * HISTORY)?, delta: zeroed(HEADS * DELTA_STRIDE)? },
         })
     }
 }
@@ -136,16 +137,26 @@ impl Scratch {
                 let (q, rest) = self.qkv.split_at_mut(INNER);
                 let (k, v) = rest.split_at_mut(INNER);
                 for x in q.chunks_exact_mut(D).chain(k.chunks_exact_mut(D)) { l2(x); }
-                for head in 0..HEADS {
+                let alpha = &self.alpha;
+                let beta = &self.beta;
+                let z = &self.z;
+                let q = &*q;
+                let k = &*k;
+                let v = &*v;
+                // Shards own disjoint recurrent heads and their preallocated output tails.
+                workers.chunks(delta, DELTA_STRIDE, |head, shard| {
                     let range = head * D..(head + 1) * D;
-                    let out = &mut self.output[range.clone()];
+                    let (state, out) = shard.split_at_mut(D * D);
                     let decay = (f32_at(w.a.bytes(a), head)
-                        * softplus(self.alpha[head] + f32_at(w.dt.bytes(a), head))).exp();
-                    delta_step(kernels, &mut delta[head * D * D..(head + 1) * D * D],
+                        * softplus(alpha[head] + f32_at(w.dt.bytes(a), head))).exp();
+                    delta_step(kernels, state,
                         &q[range.clone()], &k[range.clone()], &v[range.clone()],
-                        decay, sigmoid(self.beta[head]), out);
+                        decay, sigmoid(beta[head]), out);
                     rms_normalize(out, w.norm.bytes(a), EPS);
-                    for (o, z) in out.iter_mut().zip(&self.z[range]) { *o *= silu(*z); }
+                    for (o, z) in out.iter_mut().zip(&z[range]) { *o *= silu(*z); }
+                })?;
+                for (out, shard) in self.output.chunks_exact_mut(D).zip(delta.chunks_exact(DELTA_STRIDE)) {
+                    out.copy_from_slice(&shard[D * D..]);
                 }
                 project(workers, kernels, a, w.out, &self.output, residual)
             }

@@ -9,7 +9,7 @@ use crate::{
 use super::{
     LoadedModel, ModelAdapter, ModelInfo, SelectedKernel, Session, SessionOptions, TextTokenizer,
     gguf::{Artifact, DType, Gguf, Tensor, Value},
-    quant::{project, unpack},
+    quant::{project, project_many, unpack},
 };
 use attention::{Attention, AttentionState, Full, Linear, Scratch};
 
@@ -44,6 +44,7 @@ pub struct Layout {
 impl Layout {
     pub fn from_gguf(bytes: &[u8], mut gguf: Gguf<'_>) -> Result<Self> {
         for (key, value) in [
+            ("general.type", Value::Text("model")),
             ("general.file_type", Value::U32(18)),
             ("general.quantization_version", Value::U32(2)),
             ("qwen35.embedding_length", Value::U32(WIDTH as u32)),
@@ -56,6 +57,7 @@ impl Layout {
             ("qwen35.attention.layer_norm_rms_epsilon", Value::F32(EPS)),
             ("qwen35.rope.freq_base", Value::F32(10_000_000.0)),
             ("qwen35.rope.dimension_count", Value::U32(64)),
+            ("qwen35.rope.dimension_sections", Value::Integers(vec![11, 11, 10, 0])),
             ("qwen35.ssm.conv_kernel", Value::U32(4)),
             ("qwen35.ssm.state_size", Value::U32(128)),
             ("qwen35.ssm.group_count", Value::U32(16)),
@@ -68,10 +70,14 @@ impl Layout {
         ] {
             gguf.require(key, value)?;
         }
-        match (gguf.metadata.get("qwen35.block_count"), gguf.metadata.get("qwen35.nextn_predict_layers")) {
-            (Some(Value::U32(24)), None | Some(Value::U32(0))) |
-            (Some(Value::U32(25)), Some(Value::U32(1))) => {},
+        let mtp = match (gguf.metadata.get("qwen35.block_count"), gguf.metadata.get("qwen35.nextn_predict_layers")) {
+            (Some(Value::U32(24)), None | Some(Value::U32(0))) => false,
+            (Some(Value::U32(25)), Some(Value::U32(1))) => true,
             _ => return Err(Error::new("unsupported_model", "expected 24 text layers and at most one unused MTP layer")),
+        };
+        let expected_tensors = if mtp { 335 } else { 320 };
+        if gguf.tensor_count() != expected_tensors + usize::from(gguf.contains_tensor("output.weight")) {
+            return Err(Error::new("unsupported_model", "unexpected Qwen3.5 tensor count for split text export"));
         }
         let eos = match gguf.metadata.get("tokenizer.ggml.eos_token_id") {
             Some(Value::U32(n @ (248044 | 248046))) => *n,
@@ -168,7 +174,9 @@ fn context_check(context: usize) -> Result<()> {
 impl ModelAdapter for Qwen35 {
     fn select_kernel(&self, isa: Isa) -> Result<SelectedKernel> {
         let k = Kernels::select(isa)?;
-        Ok(SelectedKernel { name: k.name, reason: "mixed GGUF rows; Q6_K unpack + selected float dot, Q8_0 native" })
+        Ok(SelectedKernel { name: k.q6_name(), reason: if matches!(isa, Isa::Auto) {
+            "Q6_K reference unpack and ISA float dot; fused Q6_K requires explicit ISA until parity and benchmark acceptance"
+        } else { k.reason } })
     }
     fn tokenizer(&self) -> Result<Box<dyn TextTokenizer + '_>> {
         let strings = |ranges: &[Range<usize>]| ranges.iter().map(|r|
@@ -203,11 +211,11 @@ impl ModelAdapter for Qwen35 {
             kernels: Kernels::select(options.isa)?, workers: Workers::new(options.threads)?,
             states, scratch: Scratch::new(options.context)?,
             hidden: zeroed(WIDTH)?, normalized: zeroed(WIDTH)?, residual: zeroed(WIDTH)?,
-            gate: zeroed(FF)?, up: zeroed(FF)?, logits: zeroed(VOCAB)?, valid: false,
+            feed_forward: zeroed(2 * FF)?, logits: zeroed(VOCAB)?, valid: false,
         }))
     }
     fn is_stop(&self, token: u32) -> bool {
-        token == self.layout.eos || matches!(token, 248044 | 248046)
+        token == self.layout.eos || matches!(token, 248044 | 248046 | 248063 | 248064 | 248065)
     }
 }
 
@@ -222,8 +230,7 @@ struct Executor<'a> {
     hidden: Vec<f32>,
     normalized: Vec<f32>,
     residual: Vec<f32>,
-    gate: Vec<f32>,
-    up: Vec<f32>,
+    feed_forward: Vec<f32>,
     logits: Vec<f32>,
     valid: bool,
 }
@@ -252,10 +259,10 @@ impl Session for Executor<'_> {
             for (x, r) in self.hidden.iter_mut().zip(&self.residual) { *x += r; }
             self.normalized.copy_from_slice(&self.hidden);
             rms_normalize(&mut self.normalized, layer.post.bytes(a), EPS);
-            project(&mut self.workers, self.kernels, a, layer.gate, &self.normalized, &mut self.gate)?;
-            project(&mut self.workers, self.kernels, a, layer.up, &self.normalized, &mut self.up)?;
-            for (g, u) in self.gate.iter_mut().zip(&self.up) { *g = silu(*g) * u; }
-            project(&mut self.workers, self.kernels, a, layer.down, &self.gate, &mut self.residual)?;
+            project_many(&mut self.workers, self.kernels, a, [layer.gate, layer.up], &self.normalized, &mut self.feed_forward)?;
+            let (gate, up) = self.feed_forward.split_at_mut(FF);
+            for (g, u) in gate.iter_mut().zip(up) { *g = silu(*g) * *u; }
+            project(&mut self.workers, self.kernels, a, layer.down, gate, &mut self.residual)?;
             for (x, r) in self.hidden.iter_mut().zip(&self.residual) { *x += r; }
         }
         if need_logits {

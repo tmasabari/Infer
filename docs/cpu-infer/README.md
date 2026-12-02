@@ -57,6 +57,10 @@ The manifest separates model validation and hashing, tokenizer preparation, pref
 
 The Rust implementation passed the real-model and CLI tests on AMD EPYC 9V74. A 1/2/4/8/16-thread unbound sweep preserved the generated-token checksum. Ryzen 9700X throughput and physical-core versus SMT results are pending.
 
+## Native CPU performance
+
+See [Phase 2 review and acceptance](PHASE2_REVIEW.md) for the explicit Q6_K SIMD modes, memory policy, correctness tests and Ryzen benchmark commands.
+
 ## Extend the runtime
 
 The [model module](../../src/model/mod.rs) selects the model adapter from validated GGUF metadata. The adapter owns weights, provides tokenizer and session contracts, and declares its KV layout. The Qwen3 adapter uses a fixed dense executor with grouped-query attention, a tied output head, a single persistent worker pool, and preallocated request buffers. The [kernel module](../../src/kernels.rs) selects the native implementation after checking ISA features. Each projection borrows the original Q8_0 weights and writes into a preallocated output. Batched prefill, packed-weight variants, optional vendor providers, and runtime-loaded reporters are described in the roadmap and design context.

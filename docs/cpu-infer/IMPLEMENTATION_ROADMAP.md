@@ -1,6 +1,6 @@
 # CPUInfer implementation roadmap
 
-**Status:** Proposed work packages; implementation has not started.
+**Status:** Phase 1 dense baseline implemented; Phase 2 native CPU implementation in progress. Qwen3.5 hybrid support is experimental. See [Phase 2 review and acceptance](PHASE2_REVIEW.md) for evidence and outstanding gates. The work packages below remain requirements, not claims of measured acceptance.
 
 ## Guiding rule
 

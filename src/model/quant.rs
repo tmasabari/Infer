@@ -1,5 +1,5 @@
 //! Shared GGUF row decoding and mixed-dtype projection for native adapters.
-use crate::{Result, kernels::{Kernels, half_scale, unpack_q8}, workers::Workers};
+use crate::{Result, kernels::{Kernels, half_scale, unpack_q8, unpack_q6_block}, workers::Workers};
 use super::gguf::{Artifact, DType, Tensor};
 
 pub(super) fn f32_at(bytes: &[u8], i: usize) -> f32 {
@@ -11,35 +11,12 @@ fn half_at(bytes: &[u8], i: usize, dtype: DType) -> f32 {
     if dtype == DType::BF16 { f32::from_bits(u32::from(n) << 16) } else { half_scale(n) }
 }
 
-// GGUF Q6_K: 128 low-nibble bytes, 64 high-bit bytes, 16 signed
-// group scales and one FP16 superblock scale; 256 values in 210 bytes.
-fn q6_block(w: &[u8], out: &mut [f32]) {
-    let d = half_scale(u16::from_le_bytes([w[208], w[209]]));
-    for h in 0..2 {
-        for j in 0..32 {
-            let lo0 = w[h * 64 + j];
-            let lo1 = w[h * 64 + j + 32];
-            let hi = w[128 + h * 32 + j];
-            let q = [
-                (lo0 & 15) | ((hi & 3) << 4),
-                (lo1 & 15) | (((hi >> 2) & 3) << 4),
-                (lo0 >> 4) | (((hi >> 4) & 3) << 4),
-                (lo1 >> 4) | (((hi >> 6) & 3) << 4),
-            ];
-            for (g, &v) in q.iter().enumerate() {
-                let s = w[192 + h * 8 + g * 2 + j / 16] as i8;
-                out[h * 128 + g * 32 + j] = d * f32::from(s) * (f32::from(v) - 32.0);
-            }
-        }
-    }
-}
-
 pub(super) fn unpack(dtype: DType, bytes: &[u8], output: &mut [f32]) {
     match dtype {
         DType::Q8 => unpack_q8(bytes, output),
         DType::Q6K => {
             for (w, out) in bytes.chunks_exact(210).zip(output.chunks_exact_mut(256)) {
-                q6_block(w, out);
+                unpack_q6_block(w, out);
             }
         }
         DType::F32 => {
@@ -53,15 +30,7 @@ pub(super) fn unpack(dtype: DType, bytes: &[u8], output: &mut [f32]) {
 
 fn dot(kernels: Kernels, dtype: DType, row: &[u8], input: &[f32]) -> f32 {
     match dtype {
-        DType::Q6K => {
-            let mut block = [0.0; 256];
-            let mut sum = 0.0;
-            for (w, x) in row.chunks_exact(210).zip(input.chunks_exact(256)) {
-                q6_block(w, &mut block);
-                sum += kernels.float_dot(&block, x);
-            }
-            sum
-        }
+        DType::Q6K => kernels.q6_dot(row, input),
         DType::Q8 => {
             let mut result = [0.0];
             kernels.q8_matvec(row, input, &mut result);
@@ -76,17 +45,36 @@ pub(super) fn project(
     workers: &mut Workers, kernels: Kernels, artifact: &Artifact,
     tensor: Tensor, input: &[f32], output: &mut [f32],
 ) -> Result<()> {
-    debug_assert_eq!(tensor.columns, input.len());
-    debug_assert_eq!(tensor.rows, output.len());
-    workers.partitions(output, 1, |start, part| {
-        if tensor.dtype == DType::Q8 {
-            let bytes = tensor.bytes(artifact);
-            let stride = bytes.len() / tensor.rows;
-            kernels.q8_matvec(&bytes[start * stride..(start + part.len()) * stride], input, part);
-        } else {
-            for (i, out) in part.iter_mut().enumerate() {
-                *out = dot(kernels, tensor.dtype, tensor.row(artifact, start + i), input);
+    project_many(workers, kernels, artifact, [tensor], input, output)
+}
+
+/// One static partition for independent projections consuming the same input.
+pub(super) fn project_many<const N: usize>(
+    workers: &mut Workers, kernels: Kernels, artifact: &Artifact,
+    tensors: [Tensor; N], input: &[f32], output: &mut [f32],
+) -> Result<()> {
+    debug_assert!(tensors.iter().all(|t| t.columns == input.len()));
+    debug_assert_eq!(tensors.iter().map(|t| t.rows).sum::<usize>(), output.len());
+    workers.partitions(output, 1, |mut start, mut part| {
+        for tensor in tensors {
+            if start >= tensor.rows {
+                start -= tensor.rows;
+                continue;
             }
+            let count = part.len().min(tensor.rows - start);
+            let (out, remaining) = part.split_at_mut(count);
+            if tensor.dtype == DType::Q8 {
+                let bytes = tensor.bytes(artifact);
+                let stride = bytes.len() / tensor.rows;
+                kernels.q8_matvec(&bytes[start * stride..(start + count) * stride], input, out);
+            } else {
+                for (i, value) in out.iter_mut().enumerate() {
+                    *value = dot(kernels, tensor.dtype, tensor.row(artifact, start + i), input);
+                }
+            }
+            if remaining.is_empty() { return; }
+            part = remaining;
+            start = 0;
         }
     })
 }
@@ -103,7 +91,7 @@ mod tests {
         w[193] = 255;
         w[208..210].copy_from_slice(&0x3c00u16.to_le_bytes());
         let mut out = [0.0; 256];
-        q6_block(&w, &mut out);
+        unpack_q6_block(&w, &mut out);
         assert_eq!(out[0], -62.0);
         assert_eq!(out[16], 31.0);
         assert_eq!(out[32], -30.0);

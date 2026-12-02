@@ -1,4 +1,7 @@
+mod q6;
+
 use std::{arch::x86_64::*, str::FromStr};
+pub(crate) use q6::unpack_block as unpack_q6_block;
 
 use serde::Serialize;
 
@@ -60,6 +63,7 @@ impl CpuFeatures {
 pub struct Kernels {
     q8: unsafe fn(&[u8], &[f32], &mut [f32]),
     float: unsafe fn(&[f32], &[f32]) -> f32,
+    q6: Option<unsafe fn(&[u8], &[f32]) -> f32>,
     pub name: &'static str,
     pub reason: &'static str,
 }
@@ -74,6 +78,7 @@ impl Kernels {
             return Ok(Self {
                 q8: q8_matvec_avx512,
                 float: dot_float_avx512,
+                q6: if matches!(isa, Isa::Avx512) && f.avx2 { Some(q6::dot_avx512) } else { None },
                 name: "native-avx512",
                 reason: "AVX-512F/BW, FMA and F16C available",
             });
@@ -82,6 +87,7 @@ impl Kernels {
             return Ok(Self {
                 q8: q8_matvec_avx2,
                 float: dot_float_avx2,
+                q6: if matches!(isa, Isa::Avx2) { Some(q6::dot_avx2) } else { None },
                 name: "native-avx2",
                 reason: "AVX2, FMA and F16C available",
             });
@@ -100,6 +106,7 @@ impl Kernels {
         Ok(Self {
             q8: q8_matvec_scalar,
             float: dot_float_scalar,
+            q6: None,
             name: "native-scalar",
             reason,
         })
@@ -112,6 +119,32 @@ impl Kernels {
         assert!(weights.len().is_multiple_of(stride) && weights.len() / stride == output.len());
         // SAFETY: The selected ISA is available and each matrix row contains complete Q8 blocks.
         unsafe { (self.q8)(weights, input, output) }
+    }
+
+    pub fn q6_name(self) -> &'static str {
+        match (self.q6.is_some(), self.name) {
+            (true, "native-avx512") => "native-avx512-q6k-fused-experimental",
+            (true, _) => "native-avx2-q6k-fused-experimental",
+            (false, "native-scalar") => "native-scalar-q6k",
+            _ => "native-q6k-unpack-float-dot",
+        }
+    }
+
+    #[inline]
+    pub fn q6_dot(self, weights: &[u8], input: &[f32]) -> f32 {
+        assert!(!input.is_empty() && input.len().is_multiple_of(256));
+        assert_eq!(weights.len(), input.len() / 256 * 210);
+        if let Some(dot) = self.q6 {
+            // SAFETY: feature selection and complete block lengths checked above.
+            return unsafe { dot(weights, input) };
+        }
+        let mut block = [0.0; 256];
+        let mut sum = 0.0;
+        for (w, x) in weights.chunks_exact(210).zip(input.chunks_exact(256)) {
+            q6::unpack_block(w, &mut block);
+            sum += self.float_dot(&block, x);
+        }
+        sum
     }
 
     #[inline]
