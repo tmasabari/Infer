@@ -1,5 +1,6 @@
 //! Text-only Qwen3.5-0.8B: hybrid gated attention and recurrent Gated DeltaNet.
 mod attention;
+mod prefill;
 
 use super::{
     LoadedModel, ModelAdapter, ModelInfo, SelectedKernel, Session, SessionOptions, TextTokenizer,
@@ -14,6 +15,7 @@ use crate::{
     workers::Workers,
 };
 use attention::{Attention, AttentionState, Full, Linear, Scratch};
+use prefill::Prefill;
 use std::ops::Range;
 
 const WIDTH: usize = 1024;
@@ -248,11 +250,7 @@ impl ModelAdapter for Qwen35 {
         let k = Kernels::select(isa)?;
         Ok(SelectedKernel {
             name: k.q6_name(),
-            reason: if matches!(isa, Isa::Auto) {
-                "Q6_K reference unpack and ISA float dot; fused Q6_K requires explicit ISA until parity and benchmark acceptance"
-            } else {
-                k.reason
-            },
+            reason: k.reason,
         })
     }
     fn tokenizer(&self) -> Result<Box<dyn TextTokenizer + '_>> {
@@ -271,6 +269,7 @@ impl ModelAdapter for Qwen35 {
             strings(&self.layout.merges),
         )?))
     }
+    fn max_prefill_batch(&self) -> usize { prefill::MAX_BATCH }
     fn tokenizer_name(&self) -> &'static str {
         "qwen35-byte-bpe"
     }
@@ -286,8 +285,7 @@ impl ModelAdapter for Qwen35 {
     fn state_bytes(&self, context: usize) -> Result<usize> {
         let kv = self.kv_bytes(context)?;
         // Recurrent state and convolution history, plus preallocated shared scratch.
-        let floats =
-            18 * attention::LINEAR_STATE + Scratch::elements(context) + 3 * WIDTH + 2 * FF + VOCAB;
+        let floats = 18 * attention::LINEAR_STATE + Scratch::elements(context) + 3 * WIDTH + 2 * FF + VOCAB + Prefill::elements();
         kv.checked_add(floats * 4 + size_of::<Executor>() + LAYERS * size_of::<AttentionState>())
             .ok_or_else(size_overflow)
     }
@@ -305,6 +303,7 @@ impl ModelAdapter for Qwen35 {
             workers: Workers::new(options.threads)?,
             states,
             scratch: Scratch::new(options.context)?,
+            prefill: Prefill::new()?,
             hidden: zeroed(WIDTH)?,
             normalized: zeroed(WIDTH)?,
             residual: zeroed(WIDTH)?,
@@ -326,6 +325,7 @@ struct Executor<'a> {
     workers: Workers,
     states: Vec<AttentionState>,
     scratch: Scratch,
+    prefill: Prefill,
     hidden: Vec<f32>,
     normalized: Vec<f32>,
     residual: Vec<f32>,
@@ -417,6 +417,28 @@ impl Session for Executor<'_> {
         self.position += 1;
         Ok(())
     }
+    fn prefill(&mut self, tokens: &[u32], need_logits: bool) -> Result<()> {
+        if tokens.is_empty() { return Ok(()); }
+        if tokens.len() == 1 { return self.forward(tokens[0], need_logits); }
+        if tokens.len() > prefill::MAX_BATCH || tokens.len() > self.capacity - self.position {
+            return Err(Error::new("context_exhausted", "prefill chunk exceeds workspace or context"));
+        }
+        if tokens.iter().any(|&t| t as usize >= VOCAB) {
+            return Err(Error::new("invalid_token", "token outside Qwen3.5 vocabulary"));
+        }
+        self.valid = false;
+        self.prefill.execute(self.model, tokens, self.position, &mut self.states,
+            &mut self.scratch, &mut self.workers, self.kernels, &mut self.hidden)?;
+        if need_logits {
+            rms_normalize(&mut self.hidden, self.model.layout.output_norm.bytes(&self.model.artifact), EPS);
+            project(&mut self.workers, self.kernels, &self.model.artifact, self.model.layout.output,
+                &self.hidden, &mut self.logits)?;
+            self.valid = true;
+        }
+        self.position += tokens.len();
+        Ok(())
+    }
+
     fn logits(&self) -> &[f32] {
         if self.valid { &self.logits } else { &[] }
     }

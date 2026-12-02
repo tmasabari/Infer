@@ -59,6 +59,10 @@ The manifest separates model validation and hashing, tokenizer preparation, pref
 
 The Rust implementation passed the real-model and CLI tests on AMD EPYC 9V74. A 1/2/4/8/16-thread unbound sweep preserved the generated-token checksum. Ryzen 9700X throughput and physical-core versus SMT results are pending.
 
+## Experimental batched prefill
+
+Use `--prefill-batch 16` with Qwen3.5 to opt into layer-major prompt projection and state advancement. The default remains 1 until model parity and target-host benchmarks pass. Qwen3 falls back to 1. See [prefill design and validation](PREFILL_OPTIMIZATION.md).
+
 ## Native CPU performance
 
 See [Phase 2 review and acceptance](PHASE2_REVIEW.md) for the explicit Q6_K SIMD modes, memory policy, correctness tests and Ryzen benchmark commands.

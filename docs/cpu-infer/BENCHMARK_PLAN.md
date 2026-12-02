@@ -173,3 +173,7 @@ For each benchmark, save the command line, stdout/stderr, git SHAs, effective en
 | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
 
 No benchmark values should be filled from vendor marketing or another CPU's results.
+
+## Batched prefill comparison
+
+Compare `--prefill-batch 1, 2, 4, 8, 16` on identical prompts, including the recorded 10,784-token document. The CLI manifest reports effective chunk size. See [PREFILL_OPTIMIZATION.md](PREFILL_OPTIMIZATION.md) for commands and acceptance criteria.

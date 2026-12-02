@@ -113,7 +113,7 @@ impl Manifest<'_> {
             "model": self.model.info, "build": self.build, "hardware": self.hardware, "isa": self.features,
             "kernel": self.kernel.name, "kernel_reason": self.kernel.reason, "threads": cfg.threads,
             "wait_policy": "blocking", "thread_placement": "process-mask-inherited",
-            "context": cfg.context, "prompt_tokens": self.prompt_tokens, "prefill_tokens": run.prefill_tokens,
+            "context": cfg.context, "prefill_batch": cfg.prefill_batch.min(self.model.adapter.max_prefill_batch()), "prompt_tokens": self.prompt_tokens, "prefill_tokens": run.prefill_tokens,
             "max_new_tokens": cfg.max_tokens, "generated_tokens": run.generated,
             "token_checksum": run.checksum.to_string(),
             "kv_bytes": self.kv_bytes, "kv_layout": self.model.adapter.kv_layout(),
@@ -169,6 +169,7 @@ fn run(config: &Config, features: CpuFeatures, out: &mut dyn Write) -> Result<u8
         tokenizer: tokenizer.as_ref(),
         options,
         prompt: &prompt,
+        prefill_batch: config.prefill_batch.min(model.adapter.max_prefill_batch()),
         max_tokens: config.max_tokens,
     };
     let stream = config.command == Command::Run;

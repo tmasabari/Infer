@@ -119,6 +119,53 @@ pub(super) fn project_many<const N: usize>(
     })
 }
 
+/// Input/output are token-major. Workers own disjoint weight rows in the
+/// row-major tile. The fallback decodes each weight row once per chunk.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn project_batch<const N: usize>(
+    workers: &mut Workers, kernels: Kernels, artifact: &Artifact,
+    tensors: [Tensor; N], input: &[f32], columns: usize, tokens: usize,
+    output: &mut [f32], tile: &mut [f32],
+) -> Result<()> {
+    let rows = tensors.iter().map(|t| t.rows).sum::<usize>();
+    assert!(tokens > 0 && columns <= 3584);
+    assert_eq!(input.len(), tokens * columns);
+    assert_eq!(output.len(), tokens * rows);
+    assert!(tensors.iter().all(|t| t.columns == columns));
+    let tile = &mut tile[..rows * tokens];
+    workers.partitions(tile, tokens, |mut start, mut part| {
+        let mut decoded = [0.0; 3584];
+        for tensor in tensors {
+            if start >= tensor.rows {
+                start -= tensor.rows;
+                continue;
+            }
+            let count = (part.len() / tokens).min(tensor.rows - start);
+            let (out, remaining) = part.split_at_mut(count * tokens);
+            for (i, results) in out.chunks_exact_mut(tokens).enumerate() {
+                let weights = tensor.row(artifact, start + i);
+                if tensor.dtype == DType::Q6K && kernels.q6_prefill(weights, input, columns, results) {
+                    continue;
+                }
+                let decoded = &mut decoded[..columns];
+                unpack(tensor.dtype, weights, decoded);
+                for (value, x) in results.iter_mut().zip(input.chunks_exact(columns)) {
+                    *value = kernels.float_dot(decoded, x);
+                }
+            }
+            if remaining.is_empty() { return; }
+            part = remaining;
+            start = 0;
+        }
+    })?;
+    for (row, values) in tile.chunks_exact(tokens).enumerate() {
+        for (token, value) in values.iter().enumerate() {
+            output[token * rows + row] = *value;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

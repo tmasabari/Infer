@@ -62,6 +62,8 @@ fn spawn(config: &Config, threads: usize) -> Result<Child> {
         .arg(&config.prompt)
         .arg("--context")
         .arg(config.context.to_string())
+        .arg("--prefill-batch")
+        .arg(config.prefill_batch.to_string())
         .arg("--max-tokens")
         .arg(config.max_tokens.to_string())
         .arg("--memory-mib")

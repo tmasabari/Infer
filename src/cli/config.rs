@@ -15,6 +15,7 @@ Options
   --context N         Context capacity in tokens (default 512)
   --max-tokens N      Maximum new tokens (default 32, sweep default 24)
   --threads N         Total CPU threads including caller (default 1, max 16)
+  --prefill-batch N   Prompt chunk size (default 1, max 16; experimental)
   --isa MODE          auto, scalar, avx2 or avx512 (default auto)
   --memory-mib N      Working-set budget including the model (default 2048)
   --manifest FILE     Append JSONL records to FILE (run defaults to stderr)
@@ -46,6 +47,7 @@ pub struct Config {
     pub context: usize,
     pub max_tokens: usize,
     pub threads: usize,
+    pub prefill_batch: usize,
     pub memory: usize,
     pub warmup: usize,
     pub repeats: usize,
@@ -61,6 +63,7 @@ const KEYS: &[&str] = &[
     "context",
     "max-tokens",
     "threads",
+    "prefill-batch",
     "memory-mib",
     "warmup",
     "repeats",
@@ -208,6 +211,7 @@ pub fn parse(args: &[String]) -> Result<Config> {
         context,
         max_tokens,
         threads: number(&settings, "threads", 1, 1, 16)?,
+        prefill_batch: number(&settings, "prefill-batch", 1, 1, 16)?,
         memory: number(&settings, "memory-mib", 2048, 1, 65536)? * MIB,
         warmup: number(&settings, "warmup", 1, 0, 20)?,
         repeats: number(&settings, "repeats", if sweep { 5 } else { 3 }, 1, 100)?,

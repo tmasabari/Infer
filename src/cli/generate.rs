@@ -56,6 +56,7 @@ pub struct Request<'a> {
     pub tokenizer: &'a dyn TextTokenizer,
     pub options: SessionOptions,
     pub prompt: &'a [u32],
+    pub prefill_batch: usize,
     pub max_tokens: usize,
 }
 
@@ -74,12 +75,12 @@ pub fn generate(
     let mut spans = Vec::with_capacity(request.max_tokens);
     let prefill = Instant::now();
     run.prepare_ms = ms(prefill - start);
-    for (i, &token) in request.prompt.iter().enumerate() {
+    for chunk in request.prompt.chunks(request.prefill_batch) {
         if stopping().is_some() {
             break;
         }
-        session.forward(token, i + 1 == request.prompt.len())?;
-        run.prefill_tokens += 1;
+        session.prefill(chunk, run.prefill_tokens + chunk.len() == request.prompt.len())?;
+        run.prefill_tokens += chunk.len();
     }
     run.prefill_ms = ms(prefill.elapsed());
 

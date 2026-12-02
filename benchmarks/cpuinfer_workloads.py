@@ -73,6 +73,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="new output directory")
     parser.add_argument("--document", type=Path, help="UTF-8 text file; defaults to synthetic 50 KiB")
     parser.add_argument("--threads", type=int, default=8, choices=range(1, 17))
+    parser.add_argument("--prefill-batch", type=int, default=1, choices=range(1, 17))
     parser.add_argument("--isa", choices=("auto", "scalar", "avx2", "avx512"), default="auto")
     parser.add_argument("--max-tokens", type=int, default=128)
     parser.add_argument("--summary-context", type=int, default=32768)
@@ -118,6 +119,7 @@ def main():
             command = [str(binary), "run", "--model", str(model), "--prompt", prompt,
                        "--context", str(context), "--max-tokens", str(args.max_tokens),
                        "--threads", str(args.threads), "--isa", args.isa,
+                       "--prefill-batch", str(args.prefill_batch),
                        "--memory-mib", str(args.memory_mib), "--manifest", str(manifest)]
             print(f"{name}: run {iteration}/{args.repeats}", flush=True)
             started = time.monotonic()

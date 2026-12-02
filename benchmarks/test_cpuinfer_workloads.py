@@ -40,6 +40,7 @@ class WorkloadTests(unittest.TestCase):
 
             def run(command, *, stdout, stderr, env, check):
                 self.assertNotIn("CPUINFER_PROMPT", env)
+                self.assertEqual(command[command.index("--prefill-batch") + 1], "16")
                 stdout.write(b"generated")
                 manifest = Path(command[command.index("--manifest") + 1])
                 manifest.write_text(json.dumps({"status": "completed", "token_checksum": "42",
@@ -48,7 +49,7 @@ class WorkloadTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0)
 
             argv = ["suite", "--bin", str(binary), "--model", str(model), "--output", str(output),
-                    "--only", "svg", "--repeats", "2"]
+                    "--only", "svg", "--repeats", "2", "--prefill-batch", "16"]
             with patch.object(sys, "argv", argv), patch.dict("os.environ", {"CPUINFER_PROMPT": "override"}), \
                     patch.object(suite.subprocess, "run", side_effect=run):
                 suite.main()

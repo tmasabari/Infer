@@ -137,6 +137,40 @@ pub(super) unsafe fn dot_avx512(weights: &[u8], input: &[f32]) -> f32 {
     _mm512_reduce_add_ps(_mm512_add_ps(acc0, acc1))
 }
 
+/// Four-token register microtile; partial tiles use the active rows only.
+#[target_feature(enable = "avx2,avx512f,avx512bw,fma,f16c")]
+pub(super) unsafe fn prefill_avx512(weights: &[u8], input: &[f32], columns: usize, out: &mut [f32]) {
+    for (tile, results) in out.chunks_mut(4).enumerate() {
+        let rows = &input[tile * 4 * columns..(tile * 4 + results.len()) * columns];
+        let mut acc = [_mm512_setzero_ps(); 4];
+        for (block, w) in weights.as_chunks::<210>().0.iter().enumerate() {
+            let d = half_scale(u16::from_le_bytes([w[208], w[209]]));
+            for h in 0..2 {
+                for g in 0..4 {
+                    for j in [0, 16] {
+                        let li = h * 64 + (g % 2) * 32 + j;
+                        let hi = 128 + h * 32 + j;
+                        let xi = block * 256 + h * 128 + g * 32 + j;
+                        let scale = _mm512_set1_ps(d * f32::from(w[192 + h * 8 + g * 2 + j / 16] as i8));
+                        // SAFETY: complete quant and input blocks contain every 16-element load.
+                        unsafe {
+                            let q = values(_mm_loadu_si128(w.as_ptr().add(li).cast()),
+                                _mm_loadu_si128(w.as_ptr().add(hi).cast()), g);
+                            let w = _mm512_mul_ps(_mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(q)), scale);
+                            for (a, row) in acc.iter_mut().zip(rows.chunks_exact(columns)) {
+                                *a = _mm512_fmadd_ps(w, _mm512_loadu_ps(row.as_ptr().add(xi)), *a);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (result, a) in results.iter_mut().zip(acc) {
+            *result = _mm512_reduce_add_ps(a);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +214,29 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn prefill_microtile_matches_single_rows_including_tail() {
+        let k = match Kernels::select(Isa::Avx512) { Ok(k) => k, Err(_) => return };
+        let mut weights = [0u8; 421];
+        let mut seed = 12345u32;
+        for w in &mut weights[1..] {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            *w = (seed >> 24) as u8;
+        }
+        for w in weights[1..].chunks_exact_mut(210) {
+            w[208..210].copy_from_slice(&0x2400u16.to_le_bytes());
+        }
+        for count in [1, 3, 4, 5, 16] {
+            let x: Vec<f32> = (0..512 * count).map(|i| ((i * 19 % 53) as f32 - 26.0) / 32.0).collect();
+            let mut out = vec![0.0; count];
+            if !k.q6_prefill(&weights[1..], &x, 512, &mut out) { return; }
+            for (row, actual) in x.chunks_exact(512).zip(out) {
+                let expected = k.q6_dot(&weights[1..], row);
+                assert!((actual - expected).abs() < 0.01, "{actual} vs {expected}");
+            }
+        }
+    }
+
     #[test]
     #[should_panic]
     fn incomplete_block_is_rejected() {

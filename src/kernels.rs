@@ -153,12 +153,69 @@ impl Kernels {
         sum
     }
 
+    /// Reuse Q6_K weight groups across a four-token register microtile.
+    pub fn q6_prefill(self, weights: &[u8], input: &[f32], columns: usize, out: &mut [f32]) -> bool {
+        assert!(columns != 0 && columns.is_multiple_of(256));
+        assert_eq!(weights.len(), columns / 256 * 210);
+        assert_eq!(input.len(), columns * out.len());
+        if self.q6.is_none() || self.name != "native-avx512" {
+            return false;
+        }
+        // SAFETY: dispatch checked AVX2, AVX512F/BW, FMA and F16C; lengths checked above.
+        unsafe { q6::prefill_avx512(weights, input, columns, out) };
+        true
+    }
+
+    #[inline]
+    pub fn accumulate_scaled(self, out: &mut [f32], values: &[f32], scale: f32) {
+        assert_eq!(out.len(), values.len());
+        match self.name {
+            "native-avx512" => {
+                // SAFETY: dispatch checked AVX512F.
+                unsafe { accumulate_avx512(out, values, scale) }
+            }
+            "native-avx2" => {
+                // SAFETY: dispatch checked AVX2.
+                unsafe { accumulate_avx2(out, values, scale) }
+            }
+            _ => accumulate_scalar(out, values, scale),
+        }
+    }
+
     #[inline]
     pub fn float_dot(self, left: &[f32], right: &[f32]) -> f32 {
         assert_eq!(left.len(), right.len());
         // SAFETY: Selection checked ISA support, and both slices have the same length.
         unsafe { (self.float)(left, right) }
     }
+}
+
+fn accumulate_scalar(out: &mut [f32], values: &[f32], scale: f32) {
+    for (o, v) in out.iter_mut().zip(values) { *o += scale * v; }
+}
+
+#[target_feature(enable = "avx2")]
+unsafe fn accumulate_avx2(out: &mut [f32], values: &[f32], scale: f32) {
+    let s = _mm256_set1_ps(scale);
+    let (out, tail) = out.as_chunks_mut::<8>();
+    let (values, vtail) = values.as_chunks::<8>();
+    for (o, v) in out.iter_mut().zip(values) {
+        // SAFETY: each array holds a complete vector.
+        unsafe { _mm256_storeu_ps(o.as_mut_ptr(), _mm256_add_ps(_mm256_loadu_ps(o.as_ptr()), _mm256_mul_ps(s, _mm256_loadu_ps(v.as_ptr())))) };
+    }
+    accumulate_scalar(tail, vtail, scale);
+}
+
+#[target_feature(enable = "avx512f")]
+unsafe fn accumulate_avx512(out: &mut [f32], values: &[f32], scale: f32) {
+    let s = _mm512_set1_ps(scale);
+    let (out, tail) = out.as_chunks_mut::<16>();
+    let (values, vtail) = values.as_chunks::<16>();
+    for (o, v) in out.iter_mut().zip(values) {
+        // SAFETY: each array holds a complete vector.
+        unsafe { _mm512_storeu_ps(o.as_mut_ptr(), _mm512_add_ps(_mm512_loadu_ps(o.as_ptr()), _mm512_mul_ps(s, _mm512_loadu_ps(v.as_ptr())))) };
+    }
+    accumulate_scalar(tail, vtail, scale);
 }
 
 #[inline(always)]

@@ -52,12 +52,20 @@ pub trait Session {
     /// Execute one position. Request logits only at the last prefill position or during decode.
     fn forward(&mut self, token: u32, need_logits: bool) -> Result<()>;
     fn logits(&self) -> &[f32];
+    /// Consume a bounded prompt chunk; request logits only at its final position.
+    fn prefill(&mut self, tokens: &[u32], need_logits: bool) -> Result<()> {
+        for (i, &token) in tokens.iter().enumerate() {
+            self.forward(token, need_logits && i + 1 == tokens.len())?;
+        }
+        Ok(())
+    }
 }
 
 /// Semantic model contract. A model owns immutable weights and lends them to each session.
 pub trait ModelAdapter {
     fn select_kernel(&self, isa: Isa) -> Result<SelectedKernel>;
     fn tokenizer(&self) -> Result<Box<dyn TextTokenizer + '_>>;
+    fn max_prefill_batch(&self) -> usize { 1 }
     fn tokenizer_name(&self) -> &'static str {
         "qwen2-byte-bpe"
     }
