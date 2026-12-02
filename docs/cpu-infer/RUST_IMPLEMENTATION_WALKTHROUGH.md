@@ -35,7 +35,7 @@ The file already present at `/mnt/8462F59B62F591E2/models/Qwen3.5-0.8B/Qwen3.5-0
 sha256sum /mnt/8462F59B62F591E2/models/Qwen3.5-0.8B/Qwen3.5-0.8B.Q6_K.gguf
 ```
 
-It returned `13e5e071a8ac5c9baee5942780a440b428993ddff41bb174d23d6730948eb3a5`. CPUInfer supports the pinned Qwen3-0.6B Q8_0 artifact below, checks its hash, and does not support Q6_K, so the existing file was not copied. Download the supported artifact as described in section 4 before running model tests.
+It returned `13e5e071a8ac5c9baee5942780a440b428993ddff41bb174d23d6730948eb3a5`. CPUInfer now includes experimental Qwen3.5 Q6_K support; see [Qwen3.5 support](QWEN35_SUPPORT.md) and [acceptance results](PHASE2_ACCEPTANCE_RESULTS.md). The pinned Qwen3-0.6B Q8_0 artifact below remains a separate supported model.
 
 The `Rust CPUInfer` VS Code profile was created and opened, then the extensions were installed and verified in that profile:
 

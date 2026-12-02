@@ -344,14 +344,26 @@ impl<'a> Gguf<'a> {
     }
 
     pub fn checked_tensor(
-        &self, name: &str, columns: usize, rows: usize, rank: u32, types: &[DType],
+        &self,
+        name: &str,
+        columns: usize,
+        rows: usize,
+        rank: u32,
+        types: &[DType],
     ) -> Result<Tensor> {
-        let tensor = self.tensors.get(name)
+        let tensor = self
+            .tensors
+            .get(name)
             .ok_or_else(|| Error::new("unsupported_model", format!("missing tensor: {name}")))?;
-        if tensor.dimensions != rank || tensor.columns != columns || tensor.rows != rows
+        if tensor.dimensions != rank
+            || tensor.columns != columns
+            || tensor.rows != rows
             || !types.contains(&tensor.dtype)
         {
-            return Err(Error::new("unsupported_model", format!("unexpected tensor shape or type: {name}")));
+            return Err(Error::new(
+                "unsupported_model",
+                format!("unexpected tensor shape or type: {name}"),
+            ));
         }
         Ok(*tensor)
     }

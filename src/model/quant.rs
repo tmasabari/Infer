@@ -1,6 +1,10 @@
 //! Shared GGUF row decoding and mixed-dtype projection for native adapters.
-use crate::{Result, kernels::{Kernels, half_scale, unpack_q8, unpack_q6_block}, workers::Workers};
 use super::gguf::{Artifact, DType, Tensor};
+use crate::{
+    Result,
+    kernels::{Kernels, half_scale, unpack_q6_block, unpack_q8},
+    workers::Workers,
+};
 
 pub(super) fn f32_at(bytes: &[u8], i: usize) -> f32 {
     f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap())
@@ -8,22 +12,35 @@ pub(super) fn f32_at(bytes: &[u8], i: usize) -> f32 {
 
 fn half_at(bytes: &[u8], i: usize, dtype: DType) -> f32 {
     let n = u16::from_le_bytes(bytes[i * 2..i * 2 + 2].try_into().unwrap());
-    if dtype == DType::BF16 { f32::from_bits(u32::from(n) << 16) } else { half_scale(n) }
+    if dtype == DType::BF16 {
+        f32::from_bits(u32::from(n) << 16)
+    } else {
+        half_scale(n)
+    }
 }
 
 pub(super) fn unpack(dtype: DType, bytes: &[u8], output: &mut [f32]) {
     match dtype {
         DType::Q8 => unpack_q8(bytes, output),
         DType::Q6K => {
-            for (w, out) in bytes.chunks_exact(210).zip(output.chunks_exact_mut(256)) {
+            for (w, out) in bytes
+                .as_chunks::<210>()
+                .0
+                .iter()
+                .zip(output.as_chunks_mut::<256>().0)
+            {
                 unpack_q6_block(w, out);
             }
         }
         DType::F32 => {
-            for (i, out) in output.iter_mut().enumerate() { *out = f32_at(bytes, i); }
+            for (i, out) in output.iter_mut().enumerate() {
+                *out = f32_at(bytes, i);
+            }
         }
         DType::F16 | DType::BF16 => {
-            for (i, out) in output.iter_mut().enumerate() { *out = half_at(bytes, i, dtype); }
+            for (i, out) in output.iter_mut().enumerate() {
+                *out = half_at(bytes, i, dtype);
+            }
         }
     }
 }
@@ -36,22 +53,38 @@ fn dot(kernels: Kernels, dtype: DType, row: &[u8], input: &[f32]) -> f32 {
             kernels.q8_matvec(row, input, &mut result);
             result[0]
         }
-        DType::F32 => input.iter().enumerate().map(|(i, x)| x * f32_at(row, i)).sum(),
-        DType::F16 | DType::BF16 => input.iter().enumerate().map(|(i, x)| x * half_at(row, i, dtype)).sum(),
+        DType::F32 => input
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x * f32_at(row, i))
+            .sum(),
+        DType::F16 | DType::BF16 => input
+            .iter()
+            .enumerate()
+            .map(|(i, x)| x * half_at(row, i, dtype))
+            .sum(),
     }
 }
 
 pub(super) fn project(
-    workers: &mut Workers, kernels: Kernels, artifact: &Artifact,
-    tensor: Tensor, input: &[f32], output: &mut [f32],
+    workers: &mut Workers,
+    kernels: Kernels,
+    artifact: &Artifact,
+    tensor: Tensor,
+    input: &[f32],
+    output: &mut [f32],
 ) -> Result<()> {
     project_many(workers, kernels, artifact, [tensor], input, output)
 }
 
 /// One static partition for independent projections consuming the same input.
 pub(super) fn project_many<const N: usize>(
-    workers: &mut Workers, kernels: Kernels, artifact: &Artifact,
-    tensors: [Tensor; N], input: &[f32], output: &mut [f32],
+    workers: &mut Workers,
+    kernels: Kernels,
+    artifact: &Artifact,
+    tensors: [Tensor; N],
+    input: &[f32],
+    output: &mut [f32],
 ) -> Result<()> {
     debug_assert!(tensors.iter().all(|t| t.columns == input.len()));
     debug_assert_eq!(tensors.iter().map(|t| t.rows).sum::<usize>(), output.len());
@@ -69,10 +102,17 @@ pub(super) fn project_many<const N: usize>(
                 kernels.q8_matvec(&bytes[start * stride..(start + count) * stride], input, out);
             } else {
                 for (i, value) in out.iter_mut().enumerate() {
-                    *value = dot(kernels, tensor.dtype, tensor.row(artifact, start + i), input);
+                    *value = dot(
+                        kernels,
+                        tensor.dtype,
+                        tensor.row(artifact, start + i),
+                        input,
+                    );
                 }
             }
-            if remaining.is_empty() { return; }
+            if remaining.is_empty() {
+                return;
+            }
             part = remaining;
             start = 0;
         }

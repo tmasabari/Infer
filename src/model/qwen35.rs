@@ -1,17 +1,20 @@
 //! Text-only Qwen3.5-0.8B: hybrid gated attention and recurrent Gated DeltaNet.
 mod attention;
 
-use std::ops::Range;
-use crate::{
-    Error, Isa, Result, error::{size_overflow, zeroed},
-    kernels::{Kernels, rms_normalize}, tokenizer::Tokenizer, workers::Workers,
-};
 use super::{
     LoadedModel, ModelAdapter, ModelInfo, SelectedKernel, Session, SessionOptions, TextTokenizer,
     gguf::{Artifact, DType, Gguf, Tensor, Value},
     quant::{project, project_many, unpack},
 };
+use crate::{
+    Error, Isa, Result,
+    error::{size_overflow, zeroed},
+    kernels::{Kernels, rms_normalize},
+    tokenizer::Tokenizer,
+    workers::Workers,
+};
 use attention::{Attention, AttentionState, Full, Linear, Scratch};
+use std::ops::Range;
 
 const WIDTH: usize = 1024;
 const FF: usize = 3584;
@@ -57,7 +60,10 @@ impl Layout {
             ("qwen35.attention.layer_norm_rms_epsilon", Value::F32(EPS)),
             ("qwen35.rope.freq_base", Value::F32(10_000_000.0)),
             ("qwen35.rope.dimension_count", Value::U32(64)),
-            ("qwen35.rope.dimension_sections", Value::Integers(vec![11, 11, 10, 0])),
+            (
+                "qwen35.rope.dimension_sections",
+                Value::Integers(vec![11, 11, 10, 0]),
+            ),
             ("qwen35.ssm.conv_kernel", Value::U32(4)),
             ("qwen35.ssm.state_size", Value::U32(128)),
             ("qwen35.ssm.group_count", Value::U32(16)),
@@ -66,28 +72,57 @@ impl Layout {
             ("qwen35.full_attention_interval", Value::U32(4)),
             ("tokenizer.ggml.model", Value::Text("gpt2")),
             ("tokenizer.ggml.pre", Value::Text("qwen35")),
-            ("tokenizer.ggml.add_bos_token", Value::Bool(false)),
         ] {
             gguf.require(key, value)?;
         }
-        let mtp = match (gguf.metadata.get("qwen35.block_count"), gguf.metadata.get("qwen35.nextn_predict_layers")) {
+        if !matches!(
+            gguf.metadata.get("tokenizer.ggml.add_bos_token"),
+            None | Some(Value::Bool(false))
+        ) {
+            return Err(Error::new(
+                "unsupported_model",
+                "Qwen3.5 tokenizer must not add a BOS token",
+            ));
+        }
+        let mtp = match (
+            gguf.metadata.get("qwen35.block_count"),
+            gguf.metadata.get("qwen35.nextn_predict_layers"),
+        ) {
             (Some(Value::U32(24)), None | Some(Value::U32(0))) => false,
             (Some(Value::U32(25)), Some(Value::U32(1))) => true,
-            _ => return Err(Error::new("unsupported_model", "expected 24 text layers and at most one unused MTP layer")),
+            _ => {
+                return Err(Error::new(
+                    "unsupported_model",
+                    "expected 24 text layers and at most one unused MTP layer",
+                ));
+            }
         };
         let expected_tensors = if mtp { 335 } else { 320 };
-        if gguf.tensor_count() != expected_tensors + usize::from(gguf.contains_tensor("output.weight")) {
-            return Err(Error::new("unsupported_model", "unexpected Qwen3.5 tensor count for split text export"));
+        if gguf.tensor_count()
+            != expected_tensors + usize::from(gguf.contains_tensor("output.weight"))
+        {
+            return Err(Error::new(
+                "unsupported_model",
+                "unexpected Qwen3.5 tensor count for split text export",
+            ));
         }
         let eos = match gguf.metadata.get("tokenizer.ggml.eos_token_id") {
             Some(Value::U32(n @ (248044 | 248046))) => *n,
-            _ => return Err(Error::new("unsupported_model", "unexpected Qwen3.5 EOS token")),
+            _ => {
+                return Err(Error::new(
+                    "unsupported_model",
+                    "unexpected Qwen3.5 EOS token",
+                ));
+            }
         };
-        let matrix = |name: &str, columns, rows| gguf.checked_tensor(name, columns, rows, 2, MATRICES);
+        let matrix =
+            |name: &str, columns, rows| gguf.checked_tensor(name, columns, rows, 2, MATRICES);
         let embedding = matrix("token_embd.weight", WIDTH, VOCAB)?;
         let output = if gguf.contains_tensor("output.weight") {
             matrix("output.weight", WIDTH, VOCAB)?
-        } else { embedding };
+        } else {
+            embedding
+        };
         let output_norm = gguf.tensor("output_norm.weight", WIDTH, 1, DType::F32)?;
         let mut layers = Vec::with_capacity(LAYERS);
         for i in 0..LAYERS {
@@ -109,7 +144,13 @@ impl Layout {
                     z: matrix("attn_gate.weight", WIDTH, 2048)?,
                     beta: matrix("ssm_beta.weight", WIDTH, 16)?,
                     alpha: matrix("ssm_alpha.weight", WIDTH, 16)?,
-                    conv: gguf.checked_tensor(&name("ssm_conv1d.weight"), 4, 6144, 2, &[DType::F32])?,
+                    conv: gguf.checked_tensor(
+                        &name("ssm_conv1d.weight"),
+                        4,
+                        6144,
+                        2,
+                        &[DType::F32],
+                    )?,
                     a: norm("ssm_a", 16)?,
                     dt: norm("ssm_dt.bias", 16)?,
                     norm: norm("ssm_norm.weight", 128)?,
@@ -126,19 +167,39 @@ impl Layout {
             });
         }
         let mut strings = |key, count| match gguf.metadata.remove(key) {
-            Some(Value::Strings(v)) if v.len() == count => Ok(v.into_iter().map(|s| {
-                let start = s.as_ptr() as usize - bytes.as_ptr() as usize;
-                start..start + s.len()
-            }).collect()),
-            _ => Err(Error::new("unsupported_model", format!("invalid tokenizer metadata: {key}"))),
+            Some(Value::Strings(v)) if v.len() == count => Ok(v
+                .into_iter()
+                .map(|s| {
+                    let start = s.as_ptr() as usize - bytes.as_ptr() as usize;
+                    start..start + s.len()
+                })
+                .collect()),
+            _ => Err(Error::new(
+                "unsupported_model",
+                format!("invalid tokenizer metadata: {key}"),
+            )),
         };
         let tokens = strings("tokenizer.ggml.tokens", VOCAB)?;
         let merges = strings("tokenizer.ggml.merges", 247_587)?;
         let types = match gguf.metadata.remove("tokenizer.ggml.token_type") {
             Some(Value::Integers(v)) if v.len() == VOCAB => v,
-            _ => return Err(Error::new("unsupported_model", "invalid Qwen3.5 token types")),
+            _ => {
+                return Err(Error::new(
+                    "unsupported_model",
+                    "invalid Qwen3.5 token types",
+                ));
+            }
         };
-        Ok(Self { embedding, output, output_norm, layers, tokens, merges, types, eos })
+        Ok(Self {
+            embedding,
+            output,
+            output_norm,
+            layers,
+            tokens,
+            merges,
+            types,
+            eos,
+        })
     }
 }
 
@@ -150,23 +211,34 @@ pub fn load(artifact: Artifact, layout: Layout, validation_ms: f64) -> Result<Lo
         artifact_revision: "local-unpinned",
         sha256,
         mapped_pageable_bytes: artifact.bytes().len(),
-        pinned_bytes: 0, packed_bytes: 0,
+        pinned_bytes: 0,
+        packed_bytes: 0,
         weights_quantization: "Q6_K",
         norm_dtype: "F32",
         layers: LAYERS,
         vocabulary: VOCAB,
         model_context: MODEL_CONTEXT,
         page_cache_before_load: artifact.cache_state,
-        validation_ms, hash_ms,
+        validation_ms,
+        hash_ms,
     };
-    Ok(LoadedModel { info, adapter: Box::new(Qwen35 { artifact, layout }) })
+    Ok(LoadedModel {
+        info,
+        adapter: Box::new(Qwen35 { artifact, layout }),
+    })
 }
 
-struct Qwen35 { artifact: Artifact, layout: Layout }
+struct Qwen35 {
+    artifact: Artifact,
+    layout: Layout,
+}
 
 fn context_check(context: usize) -> Result<()> {
     if !(1..=super::MAX_CONTEXT).contains(&context) {
-        return Err(Error::new("invalid_config", "context exceeds CPUInfer runtime limit"));
+        return Err(Error::new(
+            "invalid_config",
+            "context exceeds CPUInfer runtime limit",
+        ));
     }
     Ok(())
 }
@@ -174,29 +246,48 @@ fn context_check(context: usize) -> Result<()> {
 impl ModelAdapter for Qwen35 {
     fn select_kernel(&self, isa: Isa) -> Result<SelectedKernel> {
         let k = Kernels::select(isa)?;
-        Ok(SelectedKernel { name: k.q6_name(), reason: if matches!(isa, Isa::Auto) {
-            "Q6_K reference unpack and ISA float dot; fused Q6_K requires explicit ISA until parity and benchmark acceptance"
-        } else { k.reason } })
+        Ok(SelectedKernel {
+            name: k.q6_name(),
+            reason: if matches!(isa, Isa::Auto) {
+                "Q6_K reference unpack and ISA float dot; fused Q6_K requires explicit ISA until parity and benchmark acceptance"
+            } else {
+                k.reason
+            },
+        })
     }
     fn tokenizer(&self) -> Result<Box<dyn TextTokenizer + '_>> {
-        let strings = |ranges: &[Range<usize>]| ranges.iter().map(|r|
-            std::str::from_utf8(&self.artifact.bytes()[r.clone()]).expect("validated metadata")
-        ).collect();
+        let strings = |ranges: &[Range<usize>]| {
+            ranges
+                .iter()
+                .map(|r| {
+                    std::str::from_utf8(&self.artifact.bytes()[r.clone()])
+                        .expect("validated metadata")
+                })
+                .collect()
+        };
         Ok(Box::new(Tokenizer::qwen35(
-            strings(&self.layout.tokens), self.layout.types.clone(), strings(&self.layout.merges),
+            strings(&self.layout.tokens),
+            self.layout.types.clone(),
+            strings(&self.layout.merges),
         )?))
     }
-    fn tokenizer_name(&self) -> &'static str { "qwen35-byte-bpe" }
-    fn kv_layout(&self) -> &'static str { "hybrid-full-kv-f32-gdn-state-v1" }
+    fn tokenizer_name(&self) -> &'static str {
+        "qwen35-byte-bpe"
+    }
+    fn kv_layout(&self) -> &'static str {
+        "hybrid-full-kv-f32-gdn-state-v1"
+    }
     fn kv_bytes(&self, context: usize) -> Result<usize> {
         context_check(context)?;
-        context.checked_mul(6 * 2 * 512 * 4).ok_or_else(size_overflow)
+        context
+            .checked_mul(6 * 2 * 512 * 4)
+            .ok_or_else(size_overflow)
     }
     fn state_bytes(&self, context: usize) -> Result<usize> {
         let kv = self.kv_bytes(context)?;
         // Recurrent state and convolution history, plus preallocated shared scratch.
-        let floats = 18 * attention::LINEAR_STATE + Scratch::elements(context)
-            + 3 * WIDTH + 2 * FF + VOCAB;
+        let floats =
+            18 * attention::LINEAR_STATE + Scratch::elements(context) + 3 * WIDTH + 2 * FF + VOCAB;
         kv.checked_add(floats * 4 + size_of::<Executor>() + LAYERS * size_of::<AttentionState>())
             .ok_or_else(size_overflow)
     }
@@ -207,11 +298,19 @@ impl ModelAdapter for Qwen35 {
             states.push(AttentionState::new(&layer.attention, options.context)?);
         }
         Ok(Box::new(Executor {
-            model: self, position: 0, capacity: options.context,
-            kernels: Kernels::select(options.isa)?, workers: Workers::new(options.threads)?,
-            states, scratch: Scratch::new(options.context)?,
-            hidden: zeroed(WIDTH)?, normalized: zeroed(WIDTH)?, residual: zeroed(WIDTH)?,
-            feed_forward: zeroed(2 * FF)?, logits: zeroed(VOCAB)?, valid: false,
+            model: self,
+            position: 0,
+            capacity: options.context,
+            kernels: Kernels::select(options.isa)?,
+            workers: Workers::new(options.threads)?,
+            states,
+            scratch: Scratch::new(options.context)?,
+            hidden: zeroed(WIDTH)?,
+            normalized: zeroed(WIDTH)?,
+            residual: zeroed(WIDTH)?,
+            feed_forward: zeroed(2 * FF)?,
+            logits: zeroed(VOCAB)?,
+            valid: false,
         }))
     }
     fn is_stop(&self, token: u32) -> bool {
@@ -235,43 +334,90 @@ struct Executor<'a> {
     valid: bool,
 }
 
-fn silu(x: f32) -> f32 { x / (1.0 + (-x).exp()) }
+fn silu(x: f32) -> f32 {
+    x / (1.0 + (-x).exp())
+}
 
 impl Session for Executor<'_> {
     fn forward(&mut self, token: u32, need_logits: bool) -> Result<()> {
         if token as usize >= VOCAB {
-            return Err(Error::new("invalid_token", "token outside Qwen3.5 vocabulary"));
+            return Err(Error::new(
+                "invalid_token",
+                "token outside Qwen3.5 vocabulary",
+            ));
         }
         if self.position >= self.capacity {
-            return Err(Error::new("context_exhausted", "hybrid state capacity exhausted"));
+            return Err(Error::new(
+                "context_exhausted",
+                "hybrid state capacity exhausted",
+            ));
         }
         self.valid = false;
         let a = &self.model.artifact;
         let layout = &self.model.layout;
-        unpack(layout.embedding.dtype, layout.embedding.row(a, token as usize), &mut self.hidden);
+        unpack(
+            layout.embedding.dtype,
+            layout.embedding.row(a, token as usize),
+            &mut self.hidden,
+        );
         for (layer, state) in layout.layers.iter().zip(&mut self.states) {
             self.normalized.copy_from_slice(&self.hidden);
             rms_normalize(&mut self.normalized, layer.norm.bytes(a), EPS);
             self.scratch.forward(
-                &layer.attention, state, self.position, &mut self.workers, self.kernels,
-                a, &self.normalized, &mut self.residual,
+                &layer.attention,
+                state,
+                self.position,
+                &mut self.workers,
+                self.kernels,
+                a,
+                &self.normalized,
+                &mut self.residual,
             )?;
-            for (x, r) in self.hidden.iter_mut().zip(&self.residual) { *x += r; }
+            for (x, r) in self.hidden.iter_mut().zip(&self.residual) {
+                *x += r;
+            }
             self.normalized.copy_from_slice(&self.hidden);
             rms_normalize(&mut self.normalized, layer.post.bytes(a), EPS);
-            project_many(&mut self.workers, self.kernels, a, [layer.gate, layer.up], &self.normalized, &mut self.feed_forward)?;
+            project_many(
+                &mut self.workers,
+                self.kernels,
+                a,
+                [layer.gate, layer.up],
+                &self.normalized,
+                &mut self.feed_forward,
+            )?;
             let (gate, up) = self.feed_forward.split_at_mut(FF);
-            for (g, u) in gate.iter_mut().zip(up) { *g = silu(*g) * *u; }
-            project(&mut self.workers, self.kernels, a, layer.down, gate, &mut self.residual)?;
-            for (x, r) in self.hidden.iter_mut().zip(&self.residual) { *x += r; }
+            for (g, u) in gate.iter_mut().zip(up) {
+                *g = silu(*g) * *u;
+            }
+            project(
+                &mut self.workers,
+                self.kernels,
+                a,
+                layer.down,
+                gate,
+                &mut self.residual,
+            )?;
+            for (x, r) in self.hidden.iter_mut().zip(&self.residual) {
+                *x += r;
+            }
         }
         if need_logits {
             rms_normalize(&mut self.hidden, layout.output_norm.bytes(a), EPS);
-            project(&mut self.workers, self.kernels, a, layout.output, &self.hidden, &mut self.logits)?;
+            project(
+                &mut self.workers,
+                self.kernels,
+                a,
+                layout.output,
+                &self.hidden,
+                &mut self.logits,
+            )?;
             self.valid = true;
         }
         self.position += 1;
         Ok(())
     }
-    fn logits(&self) -> &[f32] { if self.valid { &self.logits } else { &[] } }
+    fn logits(&self) -> &[f32] {
+        if self.valid { &self.logits } else { &[] }
+    }
 }

@@ -1,7 +1,7 @@
 mod q6;
 
-use std::{arch::x86_64::*, str::FromStr};
 pub(crate) use q6::unpack_block as unpack_q6_block;
+use std::{arch::x86_64::*, str::FromStr};
 
 use serde::Serialize;
 
@@ -63,10 +63,11 @@ impl CpuFeatures {
 pub struct Kernels {
     q8: unsafe fn(&[u8], &[f32], &mut [f32]),
     float: unsafe fn(&[f32], &[f32]) -> f32,
-    q6: Option<unsafe fn(&[u8], &[f32]) -> f32>,
+    q6: Option<Q6Dot>,
     pub name: &'static str,
     pub reason: &'static str,
 }
+type Q6Dot = unsafe fn(&[u8], &[f32]) -> f32;
 
 impl Kernels {
     pub fn select(isa: Isa) -> Result<Self> {
@@ -78,7 +79,7 @@ impl Kernels {
             return Ok(Self {
                 q8: q8_matvec_avx512,
                 float: dot_float_avx512,
-                q6: if matches!(isa, Isa::Avx512) && f.avx2 { Some(q6::dot_avx512) } else { None },
+                q6: if f.avx2 { Some(q6::dot_avx512) } else { None },
                 name: "native-avx512",
                 reason: "AVX-512F/BW, FMA and F16C available",
             });
@@ -87,7 +88,7 @@ impl Kernels {
             return Ok(Self {
                 q8: q8_matvec_avx2,
                 float: dot_float_avx2,
-                q6: if matches!(isa, Isa::Avx2) { Some(q6::dot_avx2) } else { None },
+                q6: Some(q6::dot_avx2),
                 name: "native-avx2",
                 reason: "AVX2, FMA and F16C available",
             });
@@ -123,8 +124,8 @@ impl Kernels {
 
     pub fn q6_name(self) -> &'static str {
         match (self.q6.is_some(), self.name) {
-            (true, "native-avx512") => "native-avx512-q6k-fused-experimental",
-            (true, _) => "native-avx2-q6k-fused-experimental",
+            (true, "native-avx512") => "native-avx512-q6k-fused",
+            (true, _) => "native-avx2-q6k-fused",
             (false, "native-scalar") => "native-scalar-q6k",
             _ => "native-q6k-unpack-float-dot",
         }
@@ -140,7 +141,12 @@ impl Kernels {
         }
         let mut block = [0.0; 256];
         let mut sum = 0.0;
-        for (w, x) in weights.chunks_exact(210).zip(input.chunks_exact(256)) {
+        for (w, x) in weights
+            .as_chunks::<210>()
+            .0
+            .iter()
+            .zip(input.as_chunks::<256>().0)
+        {
             q6::unpack_block(w, &mut block);
             sum += self.float_dot(&block, x);
         }
@@ -381,6 +387,37 @@ mod tests {
         assert_eq!(
             Kernels::for_features(Isa::Avx2, none).err().unwrap().code,
             "unsupported_isa"
+        );
+    }
+
+    #[test]
+    fn q6_auto_dispatch_checks_all_required_features() {
+        let avx2 = CpuFeatures {
+            avx2: true,
+            fma: true,
+            f16c: true,
+            ..CpuFeatures::default()
+        };
+        assert_eq!(
+            Kernels::for_features(Isa::Auto, avx2).unwrap().q6_name(),
+            "native-avx2-q6k-fused"
+        );
+        let avx512 = CpuFeatures {
+            avx512f: true,
+            avx512bw: true,
+            ..avx2
+        };
+        assert_eq!(
+            Kernels::for_features(Isa::Auto, avx512).unwrap().q6_name(),
+            "native-avx512-q6k-fused"
+        );
+        let no_avx2 = CpuFeatures {
+            avx2: false,
+            ..avx512
+        };
+        assert_eq!(
+            Kernels::for_features(Isa::Auto, no_avx2).unwrap().q6_name(),
+            "native-q6k-unpack-float-dot"
         );
     }
 

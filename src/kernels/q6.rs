@@ -1,8 +1,8 @@
 //! Native Q6_K block kernels. The reference decoder uses 16 signed scales
 //! for 16-value groups, six-bit values biased by 32, and one FP16 block scale.
 //! All loads permit unaligned GGUF rows; no incomplete blocks are accepted.
-use std::arch::x86_64::*;
 use super::half_scale;
+use std::arch::x86_64::*;
 
 pub(crate) fn unpack_block(w: &[u8], out: &mut [f32]) {
     let d = half_scale(u16::from_le_bytes([w[208], w[209]]));
@@ -29,7 +29,11 @@ pub(crate) fn unpack_block(w: &[u8], out: &mut [f32]) {
 // to discard cross-byte bits before combining the six-bit values.
 #[target_feature(enable = "avx2")]
 unsafe fn values(lo: __m128i, hi: __m128i, group: usize) -> __m128i {
-    let low = if group < 2 { lo } else { _mm_srli_epi16::<4>(lo) };
+    let low = if group < 2 {
+        lo
+    } else {
+        _mm_srli_epi16::<4>(lo)
+    };
     let high = match group {
         0 => hi,
         1 => _mm_srli_epi16::<2>(hi),
@@ -47,7 +51,12 @@ unsafe fn values(lo: __m128i, hi: __m128i, group: usize) -> __m128i {
 pub(super) unsafe fn dot_avx2(weights: &[u8], input: &[f32]) -> f32 {
     let mut acc0 = _mm256_setzero_ps();
     let mut acc1 = acc0;
-    for (w, x) in weights.chunks_exact(210).zip(input.chunks_exact(256)) {
+    for (w, x) in weights
+        .as_chunks::<210>()
+        .0
+        .iter()
+        .zip(input.as_chunks::<256>().0)
+    {
         let d = half_scale(u16::from_le_bytes([w[208], w[209]]));
         for h in 0..2 {
             for g in 0..4 {
@@ -55,15 +64,27 @@ pub(super) unsafe fn dot_avx2(weights: &[u8], input: &[f32]) -> f32 {
                     let li = h * 64 + (g % 2) * 32 + j;
                     let hi = 128 + h * 32 + j;
                     let xi = h * 128 + g * 32 + j;
-                    let scale = _mm256_set1_ps(d * f32::from(w[192 + h * 8 + g * 2 + j / 16] as i8));
+                    let scale =
+                        _mm256_set1_ps(d * f32::from(w[192 + h * 8 + g * 2 + j / 16] as i8));
                     // SAFETY: indices address 16 quant bytes and 16 floats inside complete blocks.
                     unsafe {
-                        let q = values(_mm_loadu_si128(w.as_ptr().add(li).cast()),
-                            _mm_loadu_si128(w.as_ptr().add(hi).cast()), g);
+                        let q = values(
+                            _mm_loadu_si128(w.as_ptr().add(li).cast()),
+                            _mm_loadu_si128(w.as_ptr().add(hi).cast()),
+                            g,
+                        );
                         let a = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q));
                         let b = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128::<8>(q)));
-                        acc0 = _mm256_fmadd_ps(_mm256_mul_ps(a, scale), _mm256_loadu_ps(x.as_ptr().add(xi)), acc0);
-                        acc1 = _mm256_fmadd_ps(_mm256_mul_ps(b, scale), _mm256_loadu_ps(x.as_ptr().add(xi + 8)), acc1);
+                        acc0 = _mm256_fmadd_ps(
+                            _mm256_mul_ps(a, scale),
+                            _mm256_loadu_ps(x.as_ptr().add(xi)),
+                            acc0,
+                        );
+                        acc1 = _mm256_fmadd_ps(
+                            _mm256_mul_ps(b, scale),
+                            _mm256_loadu_ps(x.as_ptr().add(xi + 8)),
+                            acc1,
+                        );
                     }
                 }
             }
@@ -79,7 +100,12 @@ pub(super) unsafe fn dot_avx2(weights: &[u8], input: &[f32]) -> f32 {
 pub(super) unsafe fn dot_avx512(weights: &[u8], input: &[f32]) -> f32 {
     let mut acc0 = _mm512_setzero_ps();
     let mut acc1 = acc0;
-    for (w, x) in weights.chunks_exact(210).zip(input.chunks_exact(256)) {
+    for (w, x) in weights
+        .as_chunks::<210>()
+        .0
+        .iter()
+        .zip(input.as_chunks::<256>().0)
+    {
         let d = half_scale(u16::from_le_bytes([w[208], w[209]]));
         for h in 0..2 {
             for g in 0..4 {
@@ -87,14 +113,22 @@ pub(super) unsafe fn dot_avx512(weights: &[u8], input: &[f32]) -> f32 {
                     let li = h * 64 + (g % 2) * 32 + j;
                     let hi = 128 + h * 32 + j;
                     let xi = h * 128 + g * 32 + j;
-                    let scale = _mm512_set1_ps(d * f32::from(w[192 + h * 8 + g * 2 + j / 16] as i8));
+                    let scale =
+                        _mm512_set1_ps(d * f32::from(w[192 + h * 8 + g * 2 + j / 16] as i8));
                     // SAFETY: complete blocks supply all unaligned 16-element loads.
                     unsafe {
-                        let q = values(_mm_loadu_si128(w.as_ptr().add(li).cast()),
-                            _mm_loadu_si128(w.as_ptr().add(hi).cast()), g);
+                        let q = values(
+                            _mm_loadu_si128(w.as_ptr().add(li).cast()),
+                            _mm_loadu_si128(w.as_ptr().add(hi).cast()),
+                            g,
+                        );
                         let floats = _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(q));
                         let acc = if j == 0 { &mut acc0 } else { &mut acc1 };
-                        *acc = _mm512_fmadd_ps(_mm512_mul_ps(floats, scale), _mm512_loadu_ps(x.as_ptr().add(xi)), *acc);
+                        *acc = _mm512_fmadd_ps(
+                            _mm512_mul_ps(floats, scale),
+                            _mm512_loadu_ps(x.as_ptr().add(xi)),
+                            *acc,
+                        );
                     }
                 }
             }
@@ -116,13 +150,20 @@ mod tests {
                 seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
                 *w = (seed >> 24) as u8;
             }
-            for w in weights[1..].chunks_exact_mut(210) {
+            for w in weights[1..].as_chunks_mut::<210>().0 {
                 w[208..210].copy_from_slice(&0x2400u16.to_le_bytes());
             }
-            let input: Vec<f32> = (0..blocks * 256 + 1).map(|i| ((i * 19 % 37) as f32 - 18.0) / 32.0).collect();
+            let input: Vec<f32> = (0..blocks * 256 + 1)
+                .map(|i| ((i * 19 % 37) as f32 - 18.0) / 32.0)
+                .collect();
             let mut expected = 0.0f64;
             let mut magnitude = 0.0f64;
-            for (w, x) in weights[1..].chunks_exact(210).zip(input[1..].chunks_exact(256)) {
+            for (w, x) in weights[1..]
+                .as_chunks::<210>()
+                .0
+                .iter()
+                .zip(input[1..].as_chunks::<256>().0)
+            {
                 let mut block = [0.0; 256];
                 unpack_block(w, &mut block);
                 for (v, x) in block.iter().zip(x) {
@@ -142,6 +183,8 @@ mod tests {
     #[test]
     #[should_panic]
     fn incomplete_block_is_rejected() {
-        Kernels::select(Isa::Scalar).unwrap().q6_dot(&[0; 209], &[0.0; 256]);
+        Kernels::select(Isa::Scalar)
+            .unwrap()
+            .q6_dot(&[0; 209], &[0.0; 256]);
     }
 }

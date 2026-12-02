@@ -31,7 +31,12 @@ impl Tokenizer {
         Self::with_pattern(tokens, types, merges, SPLIT_35)
     }
 
-    fn with_pattern(tokens: Vec<&str>, types: Vec<i32>, merges: Vec<&str>, pattern: &str) -> Result<Self> {
+    fn with_pattern(
+        tokens: Vec<&str>,
+        types: Vec<i32>,
+        merges: Vec<&str>,
+        pattern: &str,
+    ) -> Result<Self> {
         if tokens.len() != types.len() {
             return Err(unsupported("token and type counts differ"));
         }

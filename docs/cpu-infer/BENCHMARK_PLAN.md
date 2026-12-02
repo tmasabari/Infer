@@ -30,6 +30,8 @@ Use a machine-readable JSONL manifest. Never compare runs with different model a
 
 ## 3. Test matrix
 
+For reusable end-to-end prompts and recorded outputs, including SVG, code, mathematics and a synthetic 50 KiB summary, see the [workload suite](../../benchmarks/README.md). Its measurements complement rather than replace the controlled kernel and scaling matrix below.
+
 ### Microbenchmarks
 
 | Operation | Candidate dimensions | Purpose |

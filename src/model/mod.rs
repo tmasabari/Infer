@@ -1,7 +1,7 @@
 mod gguf;
+mod quant;
 mod qwen;
 mod qwen35;
-mod quant;
 
 use std::{path::Path, time::Instant};
 
@@ -58,7 +58,9 @@ pub trait Session {
 pub trait ModelAdapter {
     fn select_kernel(&self, isa: Isa) -> Result<SelectedKernel>;
     fn tokenizer(&self) -> Result<Box<dyn TextTokenizer + '_>>;
-    fn tokenizer_name(&self) -> &'static str { "qwen2-byte-bpe" }
+    fn tokenizer_name(&self) -> &'static str {
+        "qwen2-byte-bpe"
+    }
     fn kv_layout(&self) -> &'static str;
     fn kv_bytes(&self, context: usize) -> Result<usize>;
     fn state_bytes(&self, context: usize) -> Result<usize>;

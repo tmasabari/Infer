@@ -1,6 +1,8 @@
 # CPUInfer Phase 2 review and acceptance
 
-Review baseline: 1a214fdf016f1020a6fe11452498bb8d480ffc7b. Requirements: PRODUCT_REQUIREMENTS.md, IMPLEMENTATION_ROADMAP.md and KERNEL_DESIGN.md. Status: static review and implementation; no build, execution or target-host benchmark evidence in this change.
+Target-host validation has since begun. See [partial acceptance results](PHASE2_ACCEPTANCE_RESULTS.md) for the observed logit discrepancy and current test evidence. Phase 2 remains incomplete.
+
+Review baseline: 1a214fdf016f1020a6fe11452498bb8d480ffc7b. Requirements: PRODUCT_REQUIREMENTS.md, IMPLEMENTATION_ROADMAP.md and KERNEL_DESIGN.md. The original static review preceded the target-host results linked above.
 
 ## Requirements traceability
 
@@ -18,7 +20,7 @@ Review baseline: 1a214fdf016f1020a6fe11452498bb8d480ffc7b. Requirements: PRODUCT
 
 ## Phase 2 work packages
 
-WP-02.1: Q8_0 already has scalar/AVX2/AVX512 implementations. Q6_K fused kernels unpack signed six-bit values in SIMD registers, apply FP16 superblock and signed group scales and accumulate against FP32 input, without a temporary dequantized block. Unaligned loads are used deliberately because 210-byte blocks do not guarantee alignment; incomplete block lengths are rejected. No VNNI input requantization (would change numerical behavior). Auto retains the previous Q6_K baseline until explicit ISA parity and measured gains justify promotion. Explicit ISA modes select experimental fused Q6_K when required features are present.
+WP-02.1: Q8_0 has scalar/AVX2/AVX512 implementations. Q6_K fused kernels unpack signed six-bit values in SIMD registers, apply FP16 superblock and signed group scales and accumulate against FP32 input, without a temporary dequantized block. Unaligned loads are used deliberately because 210-byte blocks do not guarantee alignment; incomplete block lengths are rejected. No VNNI input requantization is used. Auto selects the fused Q6_K path when its features are present; see the linked acceptance results for its limited correctness and performance evidence.
 
 WP-02.2: retain immutable mapped weight representation and zero packed bytes until an end-to-end profile identifies a winning packing candidate. Packing is conditional in the roadmap, not an unconditional copy of all weights. Existing hash/validation time, mapped and packed bytes, peak RSS and request-state bytes remain in the manifest. Fixed-size GDN head-output tails are accounted in request state. Test steady-state allocation counts. No packed speedup is claimed.
 
@@ -49,8 +51,8 @@ Optional trusted F32LE logits file: export CPUINFER_QWEN35_REFERENCE_LOGITS with
         --max-tokens 24 --repeats 5 --output "target/cpuinfer/qwen35-$isa.jsonl" || exit 1
     done
 
-Run analogous sweeps for Q3, using distinct output paths. Compare medians, min/max, decode/prefill, token checksum, TTFT, state and peak RSS, same hardware and conditions. Compare across ISA modes separately (each sweep checks within-mode checksum). Use fresh output files. Use --unbound only on VMs/test hosts; target evidence requires physical-core/SMT mapping. Record RAM speed, power policy, temperatures, CPU flags and build revision. Phase 2 is complete only when tests, trusted logits and end-to-end improvement over scalar are recorded. Do not promote fused kernels automatically until evidence meets KERNEL_DESIGN.md section 11.
+Run analogous sweeps for Q3, using distinct output paths. Compare medians, min/max, decode/prefill, token checksum, TTFT, state and peak RSS, same hardware and conditions. Compare across ISA modes separately (each sweep checks within-mode checksum). Use fresh output files. Use --unbound only on VMs/test hosts; target evidence requires physical-core/SMT mapping. Record RAM speed, power policy, temperatures, CPU flags and build revision. The fused path was promoted based on the limited evidence linked above; full Phase 2 acceptance remains outstanding.
 
 ## Review limitations
 
-No accessible target GGUF, Rust compiler, or Ryzen host in the editing environment. Static code inspection is not runtime evidence. No packed representation, optional AMD libraries, multi-token prefill, speculative decoding or new framework introduced. Qwen3.5 work is additive to dense MVP; update product scope only after validation.
+The original review was static. Subsequent target-host tests and remaining gaps are documented in the acceptance results. No packed representation, optional AMD libraries, multi-token prefill, speculative decoding or new framework was introduced.

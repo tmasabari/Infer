@@ -1,8 +1,8 @@
 # Qwen3.5-0.8B text adapter
 
-Status: experimental implementation; build, real-model execution and numerical parity must be validated before declaring support production-ready. No performance figures are claimed.
+Status: experimental implementation. Target-host reference and performance observations, including remaining limits, are in [Phase 2 acceptance results](PHASE2_ACCEPTANCE_RESULTS.md).
 
-The registry dispatches by GGUF general.architecture, not filenames. The original pinned Qwen3-0.6B Q8_0 adapter and hash check remain in place. Qwen3.5 has an independent adapter and attention module, using the existing native worker pool, tokenizer BPE core, and ISA dispatch. Shared mixed-dtype projection handles Q6_K (210-byte blocks), Q8_0, F32, F16 and BF16. Q6_K auto dispatch retains the reference unpack + ISA float-dot path; explicit AVX2 and AVX-512 select fused native kernels without temporary FP32 block expansion. The fused kernels are experimental until parity and host performance are measured.
+The registry dispatches by GGUF general.architecture, not filenames. The original pinned Qwen3-0.6B Q8_0 adapter and hash check remain in place. Qwen3.5 has an independent adapter and attention module, using the existing native worker pool, tokenizer BPE core, and ISA dispatch. Shared mixed-dtype projection handles Q6_K (210-byte blocks), Q8_0, F32, F16 and BF16. Automatic dispatch selects fused Q6_K kernels when their ISA prerequisites are detected, retaining the unpack and scalar fallbacks.
 
 Scope: 24 text layers, 1024 width, 3584 FFN, 18 Gated DeltaNet layers and six gated GQA layers, partial 64-dimension RoPE, 248320-token vocabulary and Qwen3.5 byte-BPE splitting. Supports standard split GGUF tensors; an optional extra MTP layer is not executed. Fused-export variants, vision, MTP speculation, other model sizes and chat templates are not supported. The runtime retains its 40960-token limit. Full attention KV consumes 24 KiB/context token; recurrent state and convolution history are fixed-size and included in request state accounting.
 
